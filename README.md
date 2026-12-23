@@ -3,39 +3,36 @@
 
 <p align="center">
   <a href="https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/download/v6.32/-.v6.32.zip">
-    <img alt="立即下载 Windows 完整版 v6.32" src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_%E7%82%B9%E8%BF%99%E9%87%8C%E7%9B%B4%E6%8E%A5%E4%B8%8B%E8%BD%BD_Windows_%E5%AE%89%E8%A3%85%E5%8C%85_(v6.32)-22A06B?style=for-the-badge&logo=windows&logoColor=white">
+    <img alt="下载 Windows 安装包 v6.32" src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_%E7%9B%B4%E6%8E%A5%E4%B8%8B%E8%BD%BD_Windows_%E5%AE%89%E8%A3%85%E5%8C%85_(v6.32)-22A06B?style=for-the-badge&logo=windows&logoColor=white">
   </a>
 </p>
 
 <p align="center">
   <a href="https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/latest">
-    <img alt="前往 Releases 下载页" src="https://img.shields.io/badge/Releases_%E5%85%A8%E9%83%A8%E7%89%88%E6%9C%AC%E9%A1%B5-7644BF?style=flat-square">
+    <img alt="Releases 下载页" src="https://img.shields.io/badge/Releases_%E4%B8%8B%E8%BD%BD%E9%A1%B5-7644BF?style=flat-square">
   </a>
   <img alt="Windows 10/11 x64" src="https://img.shields.io/badge/Windows_10%2F11-x64-1677CB?style=flat-square">
   <img alt="免安装单文件" src="https://img.shields.io/badge/%E5%85%8D%E5%AE%89%E8%A3%85-%E7%BA%AF%E7%A6%BB%E7%BA%BF%E5%8D%95%E6%96%87%E4%BB%B6-16836D?style=flat-square">
-  <a href="LICENSE"><img alt="MIT 免费开源" src="https://img.shields.io/badge/License-MIT_%E5%85%8D%E8%B4%B9%E5%BC%80%E6%BA%90-C06A26?style=flat-square"></a>
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-C06A26?style=flat-square"></a>
 </p>
 
 ![六人同屏演奏](docs/images/ensemble.png)
 
 ---
 
-## 📥 小白 3 步领养指南（不用懂代码！）
+## 📥 下载与使用
 
 > [!IMPORTANT]
-> **❌ 千万不要点右上角绿色的 `<> Code → Download ZIP`！** 那是给程序员看的源代码，里面没有可直接运行的程序。
->
-> **✅ 正确下载方式只需 3 步：**
-> 1. **直接点这里下载安装包**：👉 **[点击下载 Windows 完整版（v6.32，约 123 MB）](https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/download/v6.32/-.v6.32.zip)**  
->    （如果上面直链点不开，可点 [Releases 下载页](https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/latest) → 在下方 **Assets** 里点击 **`-.v6.32.zip`** 下载，不要点 `Source code`）
-> 2. **完整解压压缩包**：下载完成后，对着压缩包 **右键 → 全部解压缩**（不要在压缩包预览窗口里直接双击）。
-> 3. **双击立刻上桌**：
->    - 想直接体验：双击 **`LittleBand6.exe`** 立刻启动，免安装！
->    - 想建桌面图标 / 开机自启：双击 **`一键安装到桌面.bat`**，按提示按 `Y`（开机自启）或 `N`（不自启）即可；以后不需要时双击 **`卸载小小乐队.bat`** 干净卸载。
+> **安装步骤：**
+> 1. **下载安装包**：点击 **[Windows 完整版安装包（v6.32，约 123 MB）](https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/download/v6.32/-.v6.32.zip)** 直接下载；  
+>    或进入 [Releases 页面](https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/latest) 在 **Assets** 中下载 **`-.v6.32.zip`**（右上角 `Code → Download ZIP` 为源码包，不含可执行程序）。
+> 2. **解压缩**：右键压缩包选择 **「全部解压缩」**。
+> 3. **运行程序**：
+>    - 免安装直接运行：双击 **`LittleBand6.exe`**。
+>    - 创建桌面快捷方式 / 开机自启：双击 **`一键安装到桌面.bat`**，按提示选择 `Y`（开机自启）或 `N`（跳过）；如需卸载，双击 **`卸载小小乐队.bat`**。
 
 > [!TIP]
-> **遇到 Windows 蓝色弹窗「Windows 已保护你的电脑」怎么办？**  
-> 因为这是个人免费开源小工具，没有花钱购买商业数字签名，Windows 首次运行会常规提醒。只需点弹窗上的 **「更多信息」→「仍要运行」** 即可放心启动。本程序 **100% 纯离线、绝不联网、绝不记录任何打字内容**，全部源码就在本仓库公开可查。
+> **Windows 安全提示说明**：首次运行若弹出「Windows 已保护你的电脑」（个人开源程序未购买商业数字签名），点击 **「更多信息」→「仍要运行」** 即可。本程序纯离线运行、不联网、不记录按键内容。
 
 ---
 
