@@ -1,0 +1,31 @@
+name: LittleBand macOS Beta
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'macos/**'
+      - '.github/workflows/build-macos.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: chmod +x macos/build_macos.sh
+      - run: ./macos/build_macos.sh
+      - name: Verify Universal executable
+        working-directory: macos/build
+        run: |
+          info=$(file LittleBand.app/Contents/MacOS/LittleBand)
+          echo "$info"
+          grep -q arm64 <<< "$info"
+          grep -q x86_64 <<< "$info"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LittleBand-macOS-v6.32-beta
+          if-no-files-found: error
+          path: |
+            LittleBand-macOS-v6.32-beta.dmg
+            macos_sitbar_check.png
+            macos_ensemble_check.png

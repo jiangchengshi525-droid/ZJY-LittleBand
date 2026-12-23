@@ -34,6 +34,8 @@
 > [!TIP]
 > **Windows 安全提示说明**：首次运行若弹出「Windows 已保护你的电脑」（个人开源程序未购买商业数字签名），点击 **「更多信息」→「仍要运行」** 即可。本程序纯离线运行、不联网、不记录按键内容。
 
+**macOS 测试版（Beta）** · macOS 13+（Apple Silicon 与 Intel），通过 [GitHub Actions](https://github.com/jiangchengshi525-droid/ZJY-LittleBand/actions/workflows/build-macos.yml) 构建、自测并下载 DMG。拖入「应用程序」后，如首次打开提示未签名，请先确认来源可信，再运行 `xattr -cr /Applications/LittleBand.app`。全局敲键演奏需在「系统设置 → 隐私与安全性 → 输入监控」中授权。
+
 ---
 
 ## 🎵 认识六位成员（默认顺序：生 → 醒 → 糊 → 远 → 亮 → 虎）

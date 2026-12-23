@@ -11,3 +11,7 @@ after_*.txt
 /小小乐队/relay.png
 Thumbs.db
 .DS_Store
+macos/build/
+*.app
+*.dmg
+macos_*_check.png
