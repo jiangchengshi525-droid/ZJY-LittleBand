@@ -1,0 +1,1535 @@
+﻿using System;
+using System.IO;
+using System.Reflection;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Input;
+using System.Windows.Interop;
+using Forms = System.Windows.Forms;
+using System.Collections.Generic;
+
+partial class Band : Window {
+ [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+ [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
+ [DllImport("user32.dll")] static extern bool GetCursorPos(out System.Drawing.Point point);
+ [StructLayout(LayoutKind.Sequential)] struct Device { public ushort page, usage; public uint flags; public IntPtr target; }
+ [DllImport("user32.dll")] static extern bool RegisterRawInputDevices(Device[] devices, uint count, uint size);
+ [DllImport("user32.dll")] static extern uint GetRawInputData(IntPtr raw, uint command, IntPtr data, ref uint size, uint header);
+ [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
+ [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int index, int style);
+ [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hWnd);
+ [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+ [DllImport("gdi32.dll")] static extern int GetDeviceCaps(IntPtr hdc, int nIndex);
+
+ readonly IntPtr buffer;
+ static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+ const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOACTIVATE = 0x10, SWP_NOOWNERZORDER = 0x200;
+ const uint GW_HWNDPREV = 3, EVENT_SYSTEM_FOREGROUND = 3, WINEVENT_OUTOFCONTEXT = 0;
+ delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hWnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+ [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+ [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+ [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
+ [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+ [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+ [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+ [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+ WinEventDelegate trayReorderProc;
+ IntPtr trayReorderHook;
+ WinEventDelegate fgHookProc;
+ IntPtr fgHook;
+ System.Windows.Threading.DispatcherTimer zGuard;
+ readonly System.Text.StringBuilder windowClass = new System.Text.StringBuilder(64);
+ IntPtr hwnd;
+ HwndSource hwndSource;
+
+ static readonly string[] names = { "生", "醒", "亮", "糊", "虎", "远" };
+ static readonly int[] defaultOrder = { 0, 1, 3, 5, 2, 4 };
+ int[] order = (int[])defaultOrder.Clone();
+
+ int NextRole(int current) {
+  int idx = Array.IndexOf(order, current);
+  return order[(idx + 1) % 6];
+ }
+
+ static bool TryParseOrder(string line, out int[] parsed) {
+  parsed = null;
+  if (line == null) return false;
+  string[] parts = line.Split(',');
+  if (parts.Length != 6) return false;
+  int[] values = new int[6];
+  bool[] seen = new bool[6];
+  for (int i = 0; i < 6; i++) {
+   int r;
+   if (!int.TryParse(parts[i], out r) || r < 0 || r >= 6 || seen[r]) return false;
+   seen[r] = true;
+   values[i] = r;
+  }
+  parsed = values;
+  return true;
+ }
+
+ string FormatOrderNames() {
+  return string.Join(" → ", Array.ConvertAll(order, r => names[r]));
+ }
+
+ void ResetOrder() {
+  defaultOrder.CopyTo(order, 0);
+  if(ensembleCount>1) SetEnsemble(ensembleCount,false);
+  if (trayMenu != null) RefreshTrayMenu();
+  Save();
+ }
+
+ void MoveOrder(int slot, int delta) {
+  SwapOrder(slot, slot + delta);
+ }
+
+ void SwapOrder(int a, int b) {
+  if (a == b || a < 0 || b < 0 || a >= 6 || b >= 6) return;
+  int temp = order[a];
+  order[a] = order[b];
+  order[b] = temp;
+  if(ensembleCount>1) SetEnsemble(ensembleCount,false);
+  if (trayMenu != null) RefreshTrayMenu();
+  Save();
+ }
+
+ static readonly string[] colors = { "#EF3952", "#FFC328", "#559DEF", "#FF80A1", "#E6667A", "#558EFF" };
+ static readonly FontFamily symbolFont = new FontFamily("Segoe UI Symbol");
+ const int N = 368;
+ const int NotePoolSize = 18;
+
+ readonly DrawingGroup live = new DrawingGroup();
+ DrawingImage frame;
+ Image art = new Image();
+ Canvas panel = new Canvas(), root = new Canvas();
+ bool wide;
+ void Expand(bool next) { wide = next; }
+
+ Forms.NotifyIcon tray;
+
+ TimeSpan renderedAt = TimeSpan.MinValue;
+ double lastActiveTime = -10;
+ double lastIdleDraw = -10;
+ bool drawing;
+
+ void DrawFrame(object sender, EventArgs args) {
+  var stamp = ((RenderingEventArgs)args).RenderingTime;
+  if (drawing || frozen || stamp == renderedAt || !IsLoaded || PresentationSource.FromVisual(this) == null) return;
+  drawing = true;
+  try {
+   renderedAt = stamp;
+   EnsureAboveTaskbar();
+   if (measuring) { Sample(); return; }
+   if (wide) { Relay(); return; }
+   double now = clock.Elapsed.TotalSeconds;
+   bool active = AnyMateActive(now) || armed || dragging || fileHover || eatActive || Math.Abs(peekProgress - PeekTarget) > .005 || moving || cursorNear || activeNotes > 0 || Blinking(now) || (now - lastActiveTime < 1.35) || (now - touched < 0.90);
+   if (!active && now - lastIdleDraw < 0.05) return;
+   lastIdleDraw = now;
+   Tick();
+  } finally { drawing = false; }
+ }
+
+ void BeginFrames() {
+  InitStageResources();
+  InitNotePool();
+  for (int i = 0; i < 6; i++) {
+   full[i] = ReadArt("pet" + i, 560);
+   Thumb(i);
+  }
+  InitPoses();
+  UpdateDockVisual(0);
+  Perform(-1, 0);
+  prev = clock.Elapsed.TotalSeconds;
+  Loaded += delegate { CompositionTarget.Rendering += DrawFrame; };
+ }
+
+ void EndFrames() { CompositionTarget.Rendering -= DrawFrame; }
+
+ readonly RotateTransform turn = new RotateTransform();
+ readonly ScaleTransform breath = new ScaleTransform(1, 1);
+ readonly TranslateTransform sway = new TranslateTransform();
+ double tilt, altitude, bounceScale;
+ Stopwatch clock = Stopwatch.StartNew();
+ Random random = new Random();
+ int drawn = -1;
+ bool moving;
+ int id, side = 180;
+ double x, y, last = -10, heat, prev, beat;
+ bool frozen, through, registered, cursorNear;
+ string prefs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LittleBand2.settings");
+
+ class Note {
+  public MatrixTransform motion = new MatrixTransform();
+  public TextBlock view;
+  public double start, drift;
+  public bool active;
+ }
+ readonly Note[] notePool = new Note[NotePoolSize];
+ int activeNotes;
+
+ void InitNotePool() {
+  if (notePool[0] != null) return;
+  for (int i = 0; i < notePool.Length; i++) {
+   var motion = new MatrixTransform();
+   var view = new TextBlock {
+    Text = "♪",
+    FontFamily = symbolFont,
+    FontWeight = FontWeights.Bold,
+    IsHitTestVisible = false,
+    Opacity = 0,
+    Visibility = Visibility.Collapsed,
+    FontSize = 30,
+    RenderTransformOrigin = new Point(0.5, 0.5),
+    RenderTransform = motion
+   };
+   panel.Children.Add(view);
+   notePool[i] = new Note { motion = motion, view = view };
+  }
+ }
+
+ void ClearNotes() {
+  for (int i = 0; i < notePool.Length; i++) {
+   var n = notePool[i];
+   if (n != null && n.active) {
+    n.active = false;
+    n.view.Visibility = Visibility.Collapsed;
+    n.view.Opacity = 0;
+   }
+  }
+  activeNotes = 0;
+ }
+
+ void SpawnNote(double t) {
+  for (int i = 0; i < notePool.Length; i++) {
+   var n = notePool[i];
+   if (n == null || n.active) continue;
+   n.active = true;
+   n.start = t;
+   n.drift = random.NextDouble() - 0.5;
+   n.view.Text = random.Next(2) == 0 ? "♪" : "♫";
+   n.view.Foreground = Ink(random.Next(3) == 0 ? "#FFB735" : colors[id]);
+   n.view.Opacity = 0;
+   n.view.Visibility = Visibility.Visible;
+   activeNotes++;
+   return;
+  }
+ }
+
+ static double Clamp(double a) { return Math.Max(-1, Math.Min(1, a)); }
+ static double ClampRange(double a, double lo, double hi) { return Math.Max(lo, Math.Min(hi, a)); }
+
+ void GetDpiScale(out double sx, out double sy) {
+  sx = 1; sy = 1;
+  var src = PresentationSource.FromVisual(this);
+  if (src != null && src.CompositionTarget != null) {
+   var m = src.CompositionTarget.TransformToDevice;
+   sx = m.M11; sy = m.M22;
+   return;
+  }
+  IntPtr dc = GetDC(IntPtr.Zero);
+  if (dc != IntPtr.Zero) {
+   try {
+    int dx = GetDeviceCaps(dc, 88), dy = GetDeviceCaps(dc, 90);
+    if (dx > 0) sx = dx / 96.0;
+    if (dy > 0) sy = dy / 96.0;
+   } finally { ReleaseDC(IntPtr.Zero, dc); }
+  }
+ }
+
+ Rect WorkAreaAt(double wx, double wy) {
+  try {
+   double sx, sy;
+   GetDpiScale(out sx, out sy);
+   var screen = Forms.Screen.FromPoint(new System.Drawing.Point((int)(wx * sx), (int)(wy * sy)));
+   var wa = screen.WorkingArea;
+   return new Rect(wa.Left / sx, wa.Top / sy, wa.Width / sx, wa.Height / sy);
+  } catch { return SystemParameters.WorkArea; }
+ }
+
+ void LoadPet(int r) {
+  id = r;
+  if (full[r] == null) full[r] = ReadArt("pet" + r, 560);
+  ClearNotes();
+  if (trayMenu != null) RefreshTrayMenu();
+  if(tray!=null) tray.Text = "小小乐队 · " + names[id];
+  drawn = -1;
+  Perform(clock.Elapsed.TotalSeconds, 0);
+ }
+
+ void Render(double dx, double dy, double dt) {
+  double time = clock.Elapsed.TotalSeconds;
+  Perform(time, dt);
+  drawn = id;
+  moving = time - last < 0.85 || singEnv > 0.004 || Math.Abs(bellowsPos) > 0.004 || Math.Abs(bellowsTarget) > 0.004;
+  if (!relaying) {
+   // Intact whole-image gentle breathing, sway, and cursor follow (ZERO component layering seams!)
+   double br = Math.Sin(time * 2.10 + phase);
+   double gain = IsPeek ? .5 : 1;
+   turn.Angle = gain * (dx * 3.2 + tilt + pat * direction * (headPat ? 5.2 : 3.2));
+   breath.ScaleX = 1.0 - 0.010 * br + bounceScale * 0.022;
+   breath.ScaleY = 1.0 + 0.012 * br - bounceScale * 0.018;
+   // Let the body lean toward the cursor without sliding off its contact edge.
+   bool lateral = dockMode == DockMode.PeekLeft || dockMode == DockMode.PeekRight;
+   sway.X = lateral ? 0 : gain * dx * side * .024;
+   sway.Y = lateral || dockMode == DockMode.Free ? gain * (dy * side * .010 - altitude * side * .0045) :
+    (LiveSit && Leader.ensembleCount>1 ? -side*.0045*Math.Max(0,altitude) : 0);
+   if (IsPeek) {
+    double reach = 1 + .045 * side * peekHover * Smooth5(peekProgress) / (lateral ? art.Width : art.Height);
+    breath.ScaleX *= reach;
+    breath.ScaleY *= reach;
+   }
+  }
+ }
+
+ void Hit(bool spawnNote) {
+  double t = clock.Elapsed.TotalSeconds;
+  if (wide || frozen || t - last < 0.045) return;
+  Strike(t);
+  foreach(Band m in mates) m.Strike(t);
+  Band solo=Member(ensembleNoteCursor);
+  if(Leader.sound) Leader.PlayRole(solo.id);
+  if(spawnNote) {
+   solo.SpawnNote(t);
+   ensembleNoteCursor=(ensembleNoteCursor+1)%ensembleCount;
+  }
+ }
+ void Strike(double t) {
+  if (id == 0) Strum(t);
+  else if (id == 2) {
+   if (t - bellowsAt >= 0.145) {
+    bellowsDir = -bellowsDir;
+    bellowsTarget = bellowsDir > 0 ? 1.0 : -0.82;
+    bellowsAt = t;
+   }
+  } else {
+   // Singers keep mic smoothly lowered during continuous typing; mouth pulses with each syllable.
+   singUntil = Math.Max(singUntil, t + 0.48);
+   if (t - phrase > 0.22) phrase = t;
+  }
+
+  heat = Math.Min(1, heat + 0.24);
+  last = t;
+  lastActiveTime = t;
+
+ }
+
+ IntPtr Input(IntPtr h, int msg, IntPtr wp, IntPtr lp, ref bool handled) {
+  if (msg == 0x0046 && lp != IntPtr.Zero && dockMode == DockMode.Taskbar &&
+      !Leader.IsMenuOpen) {
+   const int SWP_NOZORDER = 0x0004;
+   // WINDOWPOS contains two handles and four ints before flags.
+   int flags = Marshal.ReadInt32(lp, IntPtr.Size * 2 + 16);
+   if ((flags & SWP_NOZORDER) == 0) {
+    IntPtr after = Marshal.ReadIntPtr(lp, IntPtr.Size);
+    if (after != HWND_TOPMOST && after != IntPtr.Zero)
+     Marshal.WriteIntPtr(lp, IntPtr.Size, HWND_TOPMOST);
+   }
+  }
+  if (msg == 255 && owner==null && !frozen) {
+   uint len = 128;
+   // x64 RAWINPUTHEADER = 24 bytes. Inspect only make/break flag, never key codes.
+   if (GetRawInputData(lp, 0x10000003, buffer, ref len, 24) == 40 && Marshal.ReadInt32(buffer) == 1 && (Marshal.ReadInt16(buffer, 26) & 1) == 0)
+    Hit(true);
+  }
+  return IntPtr.Zero;
+ }
+
+ void Tick() {
+  double t = clock.Elapsed.TotalSeconds, dt = Math.Min(0.08, Math.Max(0.001, t - prev));
+  foreach(Band m in mates) if(m.IsLoaded) m.TickMate(t,dt);
+  TickMate(t,dt);
+ }
+ void TickMate(double t,double dt) {
+  prev = t;
+  if (armed || dragging) {
+   if (Mouse.LeftButton != MouseButtonState.Pressed) {
+    bool tap = armed && !dragging;
+    EndDragLift(true);
+    if (tap) Touch(Mouse.GetPosition(panel),true);
+   }
+   else TryLift(t, dt);
+  }
+  heat = Math.Max(0, heat - dt * 1.25);
+
+  // Smooth continuous singing mic-lower & accordion bellows envelopes
+  double singTarget = (id != 0 && id != 2 && t < singUntil) ? 1.0 : 0.0;
+  double singRate = singTarget > singEnv ? 14.0 : 6.2;
+  singEnv += (singTarget - singEnv) * (1 - Math.Exp(-dt * singRate));
+  if (singEnv < 0.002 && singTarget == 0) singEnv = 0;
+
+  if (id == 2) {
+   if (t - bellowsAt > 0.42) bellowsTarget = 0;
+   double bRate = bellowsTarget == 0 ? 6.5 : 15.5;
+   bellowsPos += (bellowsTarget - bellowsPos) * (1 - Math.Exp(-dt * bRate));
+   if (Math.Abs(bellowsPos) < 0.003 && bellowsTarget == 0) bellowsPos = 0;
+  } else {
+   bellowsPos = bellowsTarget = 0;
+  }
+
+  System.Drawing.Point pt;
+  GetCursorPos(out pt);
+  var pos = PointFromScreen(new Point(pt.X, pt.Y));
+  double follow = 1 - Math.Exp(-dt * 12);
+  if (!dragging) {
+  UpdateDockVisual(dt);
+  React(new Point(pos.X - Canvas.GetLeft(panel), pos.Y - 0.65 * side), t);
+  x += (Clamp((pos.X - Width * 0.5) / 115) - x) * follow;
+  y += (Clamp((pos.Y - side * 1.26) / 95) - y) * follow;
+
+  beat += dt * (11 + heat * 18);
+  double amp = Math.Exp(-4.6 * (t - last));
+  double targetTilt = amp * Math.Sin((t - last) * 18) * 1.5 + heat * 0.75 * Math.Sin(beat);
+  double targetAlt = 1.5 * Math.Sin(t * 2.1 + phase) + amp * 5.2 + heat * 1.4 * Math.Cos(beat);
+  tilt += (targetTilt - tilt) * (1 - Math.Exp(-dt * 20));
+  altitude += (targetAlt - altitude) * (1 - Math.Exp(-dt * 18));
+  double targetBounce = amp * 0.9 + heat * 0.25 * Math.Abs(Math.Sin(beat * 0.5));
+  bounceScale += (targetBounce - bounceScale) * (1 - Math.Exp(-dt * 22));
+
+  Render(x, y, dt);
+  }
+  DrawFood(t);
+
+  for (int i = 0; i < notePool.Length; i++) {
+   var n = notePool[i];
+   if (!n.active) continue;
+   double f = (t - n.start) / 1.18;
+   if (f >= 1) {
+    n.active = false;
+    n.view.Visibility = Visibility.Collapsed;
+    n.view.Opacity = 0;
+    activeNotes--;
+    continue;
+   }
+   double scale = side * (0.082 + 0.042 * Math.Sin(f * Math.PI)) / 30;
+   var matrix = Matrix.Identity;
+   matrix.Scale(scale, scale);
+   matrix.Rotate(n.drift * 40 * Math.Sin(f * Math.PI));
+   matrix.Translate(side * (0.69 + (id == 4 ? -1 : 1) * (0.20 + 0.28 * f + 0.07 * Math.Sin(f * 6)) + n.drift * 0.25 * f),
+                    side * ((id == 0 || id == 2 ? 0.80 : 0.60) - 0.58 * f));
+   n.motion.Matrix = matrix;
+   n.view.Opacity = Ease(f / 0.10) * Ease((1 - f) / 0.36);
+  }
+ }
+
+ bool relaying;
+ // Soft sparkle instead of a musical note during shoulder-tap relay (notes are strictly typing-only)
+ TextBlock relay = new TextBlock { Text = "✦", FontFamily = symbolFont, Foreground = Brushes.Gold, FontWeight = FontWeights.Bold, IsHitTestVisible = false, Visibility = Visibility.Hidden };
+ double swap = -10;
+ int pending = -1;
+
+ void Switch(int r) {
+  HidePreview();
+  if(ensembleCount>1) {
+   Band b=OnStage(r);
+   if(b!=null) b.Cheer();
+   else { LoadPet(r); SetEnsemble(ensembleCount); }
+   return;
+  }
+  EndDragLift(true); HideFood();
+  if (frozen) Pause();
+  if (relaying) { pending = r; return; }
+  if (r == id) { Hit(false); return; }
+  relayStartAngle = turn.Angle;
+  relayStartSwayX = sway.X / side;
+  relayStartSwayY = sway.Y / side;
+  relayWorkArea = DockWork();
+  affection.Opacity = twinkle.Opacity = 0;
+  twinkle.Visibility = Visibility.Collapsed;
+  relayShifted = dockMode != DockMode.Free || Top < relayWorkArea.Top;
+  if (relayShifted) {
+   preRelayLeft = Left; preRelayTop = Top;
+   double margin = Math.Min(Width / 2, relayWorkArea.Width / 2);
+   Left = ClampRange(Left + Width / 2, relayWorkArea.Left + margin, relayWorkArea.Right - margin) - Width / 2;
+   Top = dockMode == DockMode.Taskbar ? relayWorkArea.Bottom - 1.90 * side :
+    ClampRange(Top, relayWorkArea.Top, relayWorkArea.Bottom - Height);
+  }
+  Expand(true);
+  relaying = true;
+  UpdateDockVisual(0);
+  leaving = id;
+  art.BeginAnimation(UIElement.OpacityProperty, null);
+  art.Opacity = 0;
+  phrase = strumAt = -5;
+  singUntil = -5;
+  singEnv = 0; bellowsPos = bellowsTarget = 0; bellowsAt = -5; bellowsDir = 1;
+  goalAngle = angle = 0;
+  LoadPet(r);
+  Render(0, 0, 0);
+  swap = clock.Elapsed.TotalSeconds;
+  relay.Visibility = Visibility.Visible;
+  Change(0);
+ }
+
+ void Relay() {
+  double t = (clock.Elapsed.TotalSeconds - swap) / Duration;
+  if (t >= 1) {
+   if (relaying) {
+    Expand(false);
+    relaying = false;
+    if (relayShifted) { Left = preRelayLeft; Top = preRelayTop; relayShifted = false; }
+    ApplyDockPosition(dockMode, false);
+    UpdateDockVisual(.001);
+    visitor.Opacity = 0;
+    visitor.Visibility = Visibility.Collapsed;
+    art.Opacity = 1;
+    if (IsLoaded && dockMode == DockMode.Taskbar)
+     art.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(
+      0, 1, TimeSpan.FromMilliseconds(180)) { FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop });
+    // Reset motion state so returning to Tick() never jerks to stale pre-relay pose
+    x = y = tilt = altitude = bounceScale = heat = 0;
+    last = -10;
+    prev = clock.Elapsed.TotalSeconds;
+    lastActiveTime = prev;
+    relay.Visibility = Visibility.Hidden;
+    turn.Angle = 0; sway.X = 0; sway.Y = 0; breath.ScaleX = breath.ScaleY = 1;
+    Perform(prev, 0);
+    drawn = id;
+    if (pending >= 0) { int r = pending; pending = -1; Switch(r); }
+   }
+   return;
+  }
+  Change(t);
+ }
+
+ static double Ease(double t) { t = Math.Max(0, Math.Min(1, t)); return t * t * (3 - 2 * t); }
+
+ void Props() {
+  affection.IsHitTestVisible = twinkle.IsHitTestVisible = false;
+  affection.Opacity = twinkle.Opacity = 0;
+  twinkle.Visibility = Visibility.Collapsed;
+  visitor.Source = new DrawingImage(stageGroup);
+  visitor.Visibility = Visibility.Collapsed;
+  panel.Children.Add(visitor);
+  Panel.SetZIndex(relay, 2);
+  panel.Children.Add(affection);
+  panel.Children.Add(twinkle);
+ }
+
+ void Pause() {
+  HidePreview();
+  EndDragLift(true); HideFood();
+  frozen = !frozen;
+  foreach(Band m in mates) { m.EndDragLift(true); m.HideFood(); m.frozen=frozen; }
+  if (trayMenu != null) RefreshTrayMenu();
+  if (frozen) { EndFrames(); clock.Stop(); }
+  else { clock.Start(); prev = clock.Elapsed.TotalSeconds; lastActiveTime = prev; CompositionTarget.Rendering += DrawFrame; }
+ }
+
+ void ResizePet(int size) {
+  if (wide) return;
+  Rect work = DockWork();
+  double mid = Left + Width / 2, bottom = Top + Height;
+  side = Math.Max(owner==null ? 100 : 1, Math.Min(360, size));
+  Width = side * (owner==null ? 4.4 : 1.64);
+  Height = side * 2;
+  Canvas.SetLeft(panel, Width/2 - .74*side);
+  Canvas.SetTop(panel, side * 0.65);
+  art.Width = art.Height = side;
+  Canvas.SetLeft(art, side * 0.24);
+  Canvas.SetTop(art, side * 0.25);
+  art.RenderTransformOrigin = new Point(0.5, 0.90);
+  Left = mid - Width / 2;
+  Top = bottom - Height;
+  artHost.Width = artHost.Height = side;
+  ApplyDockPosition(dockMode, false, work);
+  if(mates.Count>0 && !arranging) ArrangeEnsemble();
+  UpdateDockVisual(0);
+  if (trayMenu != null) RefreshTrayMenu();
+ }
+
+ enum DockMode { Free = 0, Taskbar = 1, PeekLeft = 2, PeekRight = 3, PeekTop = 4 }
+ DockMode dockMode = DockMode.Taskbar;
+ readonly Canvas artHost = new Canvas();
+ readonly TransformGroup basePose = new TransformGroup();
+ readonly TranslateTransform dockSlide = new TranslateTransform();
+ readonly RectangleGeometry dockClip = new RectangleGeometry();
+ double peekProgress, peekHover, preRelayLeft, preRelayTop;
+ bool relayShifted;
+
+ bool IsPeek { get { return dockMode >= DockMode.PeekLeft; } }
+ double PeekTarget { get { return IsPeek && !relaying ? 1 : 0; } }
+ Rect DockWork() { return WorkAreaAt(Left + Width / 2, Top + side * 1.28); }
+
+ // Maximum continuous alpha > 127 across role zero's hair, in source pixels.
+ double DockWidth(DockMode mode) {
+  double head = side * 707.0 / 1254;
+  if (mode == DockMode.Taskbar) return head * 1024 / 495;
+  if (mode == DockMode.PeekTop) return head * 1024 / 731;
+  return head * 768 / (mode == DockMode.PeekLeft ? 629 : 615);
+ }
+ double SeatY { get { return side * 1.46; } }
+ void ApplyDockPosition(DockMode mode, bool resetX, Rect? area = null) {
+  if (wide) return;
+  Rect w = area ?? DockWork();
+  double x,y;
+  DockPoint(mode,w,resetX ? w.Right-side*.6 : Left+Width/2,Top+1.40*side,out x,out y);
+  Left=x; Top=y;
+ }
+
+ void DockPoint(DockMode mode, Rect w, double cx, double cy, out double x, out double y) {
+  double half=mode==DockMode.Free ? side*.5 : DockWidth(mode)/2;
+  if(mode==DockMode.PeekLeft || mode==DockMode.PeekRight) {
+   double h=DockWidth(mode)*4.0/3;
+   cx=mode==DockMode.PeekLeft ? w.Left+half : w.Right-half;
+   cy=w.Height<h ? w.Top+w.Height/2 : ClampRange(cy,w.Top+h/2,w.Bottom-h/2);
+   y=cy-1.40*side;
+  } else {
+   cx=ClampRange(cx,w.Left+half,w.Right-half);
+   y=mode==DockMode.Taskbar ? w.Bottom-SeatY :
+     mode==DockMode.PeekTop ? w.Top-side*.90 : ClampRange(Top,w.Top-side*.84,w.Bottom-side*1.90);
+  }
+  x=cx-Width/2;
+ }
+
+ DockMode PredictSnap(double px,double py,Rect w,out double snapLeft,out double snapTop) {
+  double cx=Left+Width/2;
+  DockMode mode=Top+.90*side<w.Top+.20*side || py<=w.Top+34 ? DockMode.PeekTop :
+   cx<w.Left+.28*side || px<=w.Left+34 ? DockMode.PeekLeft :
+   cx>w.Right-.28*side || px>=w.Right-34 ? DockMode.PeekRight :
+   Top+1.90*side>=w.Bottom-.24*side || py>=w.Bottom-.55*side ? DockMode.Taskbar : DockMode.Free;
+  DockPoint(mode,w,mode==DockMode.Free ? cx : px,py,out snapLeft,out snapTop);
+  return mode;
+ }
+
+ bool NeedsTaskbarRaise() {
+  if ((GetWindowLong(hwnd, -20) & 0x0008) == 0) return true;
+  IntPtr cur = hwnd;
+  for (int i = 0; i < 256; i++) {
+   cur = GetWindow(cur, GW_HWNDPREV);
+   if (cur == IntPtr.Zero) break;
+   int length = GetClassName(cur, windowClass, windowClass.Capacity);
+   if ((length == 13 && windowClass.ToString() == "Shell_TrayWnd") ||
+       (length == 22 && windowClass.ToString() == "Shell_SecondaryTrayWnd")) return true;
+  }
+  return false;
+ }
+
+ void EnsureAboveTaskbar() {
+  if(Leader.IsMenuOpen) return;
+  foreach(Band m in mates) m.EnsureAboveTaskbar();
+  if (hwnd == IntPtr.Zero || !IsVisible || dockMode != DockMode.Taskbar || chooser != null || trayMenu != null) return;
+  if (NeedsTaskbarRaise())
+   SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+ }
+
+ void Home() { if(mates.Count>0){ArrangeEnsemble(); Save();return;} SetDockMode(DockMode.Taskbar, true); }
+
+ void SetDockMode(DockMode mode, bool resetX = false, Rect? area = null) {
+  if (mode != dockMode) peekProgress = peekHover = 0;
+  dockMode = mode;
+  ApplyDockPosition(mode, resetX, area);
+  lastActiveTime = clock.Elapsed.TotalSeconds;
+  UpdateDockVisual(!IsLoaded || frozen ? 0 : .001);
+  if (trayMenu != null) RefreshTrayMenu();
+  if (mode == DockMode.Taskbar) EnsureAboveTaskbar();
+  Save();
+ }
+
+
+ void ToggleDock(DockMode mode) {
+  if (mode == dockMode && mode != DockMode.Taskbar)
+   mode = DockMode.Free;
+  SetDockMode(mode);
+ }
+
+ void SnapAfterDrag() {
+  double sx, sy;
+  GetDpiScale(out sx, out sy);
+  var q = Forms.Cursor.Position;
+  double px = q.X / sx, py = q.Y / sy;
+  Rect w = WorkAreaAt(px, py);
+  double x,y;
+  DockMode mode=PredictSnap(px,py,w,out x,out y);
+  Left=x; Top=y;
+  SetDockMode(mode,false,w);
+ }
+
+ SnapWindow preview;
+ void HidePreview() {
+  SnapWindow win=Leader.preview;
+  if(win!=null && win.IsVisible) win.Hide();
+ }
+
+ sealed class SnapWindow : Window {
+  internal readonly SnapCanvas surface=new SnapCanvas();
+  internal IntPtr handle;
+  internal SnapWindow() {
+   WindowStyle=WindowStyle.None; AllowsTransparency=true; Background=Brushes.Transparent;
+   Topmost=true; ShowActivated=ShowInTaskbar=IsHitTestVisible=false;
+   ResizeMode=ResizeMode.NoResize; Content=surface;
+   SourceInitialized+=delegate {
+    handle=new WindowInteropHelper(this).Handle;
+    SetWindowLong(handle,-20,GetWindowLong(handle,-20)|0x08000020);
+   };
+  }
+ }
+
+ sealed class SnapCanvas : Canvas {
+  readonly Image ghost=new Image { Opacity=.48 };
+  readonly Border line=new Border { CornerRadius=new CornerRadius(2), Opacity=.88,
+   Background=new SolidColorBrush(Color.FromRgb(158,108,230)),
+   Effect=new System.Windows.Media.Effects.DropShadowEffect { ShadowDepth=0,BlurRadius=7,Opacity=.65,Color=Color.FromRgb(158,108,230) } };
+  readonly TextBlock caption=new TextBlock { FontSize=11,FontWeight=FontWeights.SemiBold,
+   Foreground=new SolidColorBrush(Color.FromRgb(110,66,184)),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center };
+  readonly Border pill=new Border { Width=68,Height=24,CornerRadius=new CornerRadius(12),
+   Background=new SolidColorBrush(Color.FromRgb(255,253,252)),BorderThickness=new Thickness(1),
+   BorderBrush=new SolidColorBrush(Color.FromRgb(201,179,232)) };
+  internal SnapCanvas() {
+   RenderOptions.SetBitmapScalingMode(ghost,BitmapScalingMode.HighQuality);
+   pill.Child=caption;
+   Children.Add(ghost); Children.Add(line); Children.Add(pill);
+  }
+  ImageSource lastSource;
+  Rect lastLocal;
+  double lastWidth;
+  internal Rect Place(Band pet,DockMode mode,Rect work,double x,double y) {
+   bool bar=mode==DockMode.Taskbar, top=mode==DockMode.PeekTop, left=mode==DockMode.PeekLeft;
+   double w=pet.DockWidth(mode),h=w*(bar ? 1.25 : top ? .75 : 4.0/3);
+   double gx=x+pet.Width/2-w/2,gy=y+(bar ? pet.SeatY-h*845/1280 : top ? .90*pet.side : 1.40*pet.side-h/2);
+   double lx=bar||top ? gx+(w-pill.Width)/2 : left ? gx+w+6 : gx-pill.Width-6;
+   double ly=bar ? gy-pill.Height-6 : top ? gy+h+6 : gy+(h-pill.Height)/2;
+   lx=ClampRange(lx,work.Left+3,work.Right-pill.Width-3);
+   ly=ClampRange(ly,work.Top+3,work.Bottom-pill.Height-3);
+   Rect bounds=new Rect(gx,gy,w,h);
+   bounds.Union(new Rect(lx,ly,pill.Width,pill.Height));
+   bounds.Inflate(5,5);
+   int r=pet.id;
+   ImageSource source=bar ? pet.sitBar[r] : top ? pet.peekTopArt[r] : left ? pet.peekLeftArt[r] : pet.peekRightArt[r];
+   Rect local=new Rect(gx-bounds.X,gy-bounds.Y,lx-bounds.X,ly-bounds.Y);
+   if(lastSource==source && lastWidth==w && lastLocal==local) return bounds;
+   lastSource=source; lastWidth=w; lastLocal=local;
+   Width=bounds.Width; Height=bounds.Height;
+   gx-=bounds.X; gy-=bounds.Y;
+   ghost.Source=source;
+   ghost.Width=w; ghost.Height=h;
+   SetLeft(ghost,gx); SetTop(ghost,gy);
+   line.Width=bar||top ? w*.72 : 4;
+   line.Height=bar||top ? 4 : h*.68;
+   SetLeft(line,gx+(bar||top ? w*.14 : left ? 0 : w-4));
+   SetTop(line,gy+(bar ? h*845/1280 : top ? 0 : h*.16));
+   caption.Text=bar ? "坐这里" : top ? "顶缘探头" : left ? "左缘探头" : "右缘探头";
+   SetLeft(pill,lx-bounds.X); SetTop(pill,ly-bounds.Y);
+   return bounds;
+  }
+ }
+
+ void PreviewSnap(double px,double py,Rect work) {
+  double x,y;
+  DockMode mode=PredictSnap(px,py,work,out x,out y);
+  Band boss=Leader;
+  if(mode==DockMode.Free || boss.IsMenuOpen) { HidePreview(); return; }
+  SnapWindow win=boss.preview ?? (boss.preview=new SnapWindow());
+  Rect rect=win.surface.Place(this,mode,work,x,y);
+  if(win.Width!=rect.Width) win.Width=rect.Width;
+  if(win.Height!=rect.Height) win.Height=rect.Height;
+  if(win.Left!=rect.X) win.Left=rect.X;
+  if(win.Top!=rect.Y) win.Top=rect.Y;
+  if(!win.IsVisible) win.Show();
+  if(mode==DockMode.Taskbar)
+   SetWindowPos(win.handle,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+ }
+
+ void UpdateDockVisual(double dt) {
+  if (frameIsSit != LiveSit) Perform(clock.Elapsed.TotalSeconds, 0);
+  dockSlide.X = dockSlide.Y = 0;
+  if (relaying || dockMode == DockMode.Free) {
+   peekProgress = peekHover = 0;
+   artHost.Clip = null;
+   art.Source = frame;
+   art.RenderTransformOrigin = new Point(.5, .90);
+   art.Width = art.Height = side;
+   Canvas.SetLeft(art, .24 * side);
+   Canvas.SetTop(art, .25 * side);
+   return;
+  }
+  bool top = dockMode == DockMode.PeekTop, left = dockMode == DockMode.PeekLeft;
+  if (LiveSit) art.Source = frame;
+  else art.Source = top ? peekTopArt[id] : left ? peekLeftArt[id] : IsPeek ? peekRightArt[id] : sitBar[id];
+  double w = DockWidth(dockMode), h = w * (top ? .75 : IsPeek ? 4.0 / 3 : 1.25);
+  art.Width = w; art.Height = h;
+  double ax = .74 * side - w / 2, ay = SeatY - .65 * side - h * 845 / 1280;
+  if (!IsPeek) {
+   art.RenderTransformOrigin = new Point(.5, 845.0 / 1280);
+   sway.Y = 0;
+   artHost.Clip = null;
+  }
+  if (IsPeek) {
+   peekProgress += (1 - peekProgress) * (dt <= 0 ? 1 : 1 - Math.Exp(-11 * dt));
+   peekHover += ((cursorNear ? 1 : 0) - peekHover) * (dt <= 0 ? 1 : 1 - Math.Exp(-10 * dt));
+   double p = Smooth5(peekProgress);
+   double slide = (p - 1) * (top ? h : w);
+   ay = top ? .25 * side : .75 * side - h / 2;
+   dockClip.Rect = top ? new Rect(-side, ay, 4 * side, 3 * side) :
+    new Rect(left ? ax : ax + w - 3 * side, -side, 3 * side, 4 * side);
+   artHost.Clip = dockClip;
+   if (top) { dockSlide.Y = slide; sway.Y = 0; }
+   else { dockSlide.X = left ? slide : -slide; sway.X = 0; }
+   art.RenderTransformOrigin = top ? new Point(.5, 0) : new Point(left ? 0 : 1, .5);
+
+  }
+  Canvas.SetLeft(art, ax); Canvas.SetTop(art, ay);
+ }
+
+ void Save() {
+  if(owner!=null || measuring) return;
+  try {
+   File.WriteAllLines(prefs, new[] {
+    id.ToString(),
+    side.ToString(),
+    ((int)((relayShifted ? preRelayLeft : Left) + side * 1.46)).ToString(),
+    ((int)((relayShifted ? preRelayTop : Top) + side * 0.65)).ToString(),
+    sound ? "1" : "0",
+    string.Join(",", Array.ConvertAll(order, v => v.ToString())),
+    ((int)dockMode).ToString(), ensembleCount.ToString()
+   });
+  } catch (IOException) { }
+  catch (UnauthorizedAccessException) { }
+ }
+
+
+ void ToggleThrough() {
+  SetThrough(!through);
+  foreach(Band m in mates) m.SetThrough(through);
+ }
+ void SetThrough(bool on) {
+  const int GWL_EXSTYLE = -20, WS_EX_TRANSPARENT = 0x20;
+  through = on;
+  if (hwnd != IntPtr.Zero) {
+   int style = GetWindowLong(hwnd, GWL_EXSTYLE);
+   SetWindowLong(hwnd, GWL_EXSTYLE, through ? style | WS_EX_TRANSPARENT : style & ~WS_EX_TRANSPARENT);
+  }
+  if (trayMenu != null) RefreshTrayMenu();
+ }
+
+ bool armed;
+ System.Drawing.Point dragStart;
+
+ void BindMouse() {
+  MouseLeftButtonDown += (s, e) => {
+   if (e.ClickCount == 2) { EndDragLift(true); Leader.EnsembleDoubleClick(); return; }
+   if (wide || frozen) return;
+   dragStart = Forms.Cursor.Position;
+   pressedAt = clock.Elapsed.TotalSeconds;
+   armed = CaptureMouse();
+  };
+  MouseLeftButtonUp += (s,e) => {
+   bool tap = armed && !dragging;
+   EndDragLift(true);
+   if (tap) Touch(e.GetPosition(panel), true);
+  };
+  LostMouseCapture += delegate { EndDragLift(true); };
+  MouseMove += (s,e) => {
+   if (armed && e.LeftButton == MouseButtonState.Pressed) TryLift(clock.Elapsed.TotalSeconds, 0);
+  };
+  MouseRightButtonUp += delegate { Leader.Choose(false); };
+  MouseWheel += (s, e) => { if (!dragging) Leader.ResizePet(side + Math.Sign(e.Delta) * 20); };
+ }
+ void Setup() {
+  tray.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
+  tray.ContextMenuStrip = null;
+  tray.MouseUp += (s, e) => {
+   if (e.Button == Forms.MouseButtons.Right) Dispatcher.BeginInvoke((Action)ShowTrayMenu);
+  };
+  tray.DoubleClick += delegate { Home(); if (through) ToggleThrough(); };
+  tray.Visible = true;
+
+  BindMouse();
+  Closed += delegate {
+   HidePreview();
+   if(preview!=null) { preview.Close(); preview=null; }
+   CloseMates();
+   if (zGuard != null) zGuard.Stop();
+   if (trayReorderHook != IntPtr.Zero) {
+    UnhookWinEvent(trayReorderHook);
+    trayReorderHook = IntPtr.Zero;
+   }
+   hwnd = IntPtr.Zero;
+   if (trayMenu != null) trayMenu.Close();
+   if (chooser != null) chooser.Close();
+   if (fgHook != IntPtr.Zero) {
+    UnhookWinEvent(fgHook);
+    fgHook = IntPtr.Zero;
+   }
+   EndFrames();
+   Expand(false);
+   if (hwndSource != null) { hwndSource.RemoveHook(Input); hwndSource = null; }
+   Save();
+   DisposeAudio();
+   tray.Visible = false;
+   tray.Dispose();
+   Marshal.FreeHGlobal(buffer);
+  };
+ }
+
+ Band(bool test, Band leader=null,int seat=0) {
+  owner=leader;
+  if(owner==null) {
+   buffer=Marshal.AllocHGlobal(128);
+   tray=new Forms.NotifyIcon();
+  } else {
+   clock=owner.clock; random=owner.random; frozen=owner.frozen;
+   phase=seat*1.13;
+   blinkNext=clock.Elapsed.TotalSeconds+seat*.52+random.NextDouble()*.45;
+   full=owner.full; liftArt=owner.liftArt; sitBar=owner.sitBar;
+   peekTopArt=owner.peekTopArt; peekLeftArt=owner.peekLeftArt; peekRightArt=owner.peekRightArt;
+   notePool=new Note[6];
+  }
+  AllowDrop = true;
+  Title = "小小乐队";
+  RenderOptions.SetBitmapScalingMode(art,owner==null ? BitmapScalingMode.HighQuality : BitmapScalingMode.LowQuality);
+  RenderOptions.SetBitmapScalingMode(visitor,BitmapScalingMode.HighQuality);
+  WindowStyle = WindowStyle.None;
+  AllowsTransparency = true;
+  Background = Brushes.Transparent;
+  Topmost = true;
+  ShowActivated = false;
+  ShowInTaskbar = false;
+  ResizeMode = ResizeMode.NoResize;
+
+  basePose.Children.Add(breath);
+  basePose.Children.Add(turn);
+  basePose.Children.Add(sway);
+  basePose.Children.Add(dockSlide);
+  art.RenderTransform = basePose;
+  frame = new DrawingImage(live);
+  Content = root;
+  root.Children.Add(panel);
+  art.Source = frame;
+  artHost.Children.Add(art);
+  panel.Children.Add(artHost);
+  panel.Children.Add(relay);
+  Props();
+  InitFood();
+
+  Left = Top = 0; Width = Height = 1;
+  ResizePet(side);
+  ApplyDockPosition(dockMode, true);
+  if(owner!=null) {
+   InitNotePool(); BindMouse();
+   SourceInitialized += delegate {
+    hwnd=new WindowInteropHelper(this).Handle;
+    hwndSource=HwndSource.FromHwnd(hwnd);
+    hwndSource.AddHook(Input);
+    SetWindowLong(hwnd,-20,GetWindowLong(hwnd,-20)|0x08000000);
+    SetThrough(owner.through);
+   };
+   Closed += delegate { if(dragging) HidePreview(); if(hwndSource!=null) hwndSource.RemoveHook(Input); hwnd=IntPtr.Zero; };
+   return;
+  }
+  if (test) { InitStageResources(); InitNotePool(); return; }
+  if (measuring) { LoadPet(2); BeginFrames(); Closed += delegate { EndFrames(); }; return; }
+  Setup();
+  int restore=1;
+  try {
+   if (File.Exists(prefs)) {
+    string[] lines = File.ReadAllLines(prefs);
+    restore=ReadCount(lines);
+    if (lines.Length >= 4) {
+     int r = int.Parse(lines[0]), sz = int.Parse(lines[1]), px = int.Parse(lines[2]), py = int.Parse(lines[3]);
+     if (r >= 0 && r < 6) {
+      id = r;
+      ResizePet(sz);
+      Left = px - side * 1.46;
+      Top = py - side * 0.65;
+      int mode;
+      if (lines.Length >= 7 && int.TryParse(lines[6], out mode) && mode >= 0 && mode <= 4)
+       dockMode = (DockMode)mode;
+      else if (Math.Abs(Top + 1.88 * side - DockWork().Bottom) > .24 * side)
+       dockMode = DockMode.Free;
+      ApplyDockPosition(dockMode, false);
+    UpdateDockVisual(.001);
+     }
+     if (lines.Length >= 5) sound = lines[4] == "1";
+     int[] parsed;
+     if (lines.Length >= 6 && TryParseOrder(lines[5], out parsed)) {
+      order = parsed;
+     }
+    }
+   }
+  } catch (Exception) { Home(); }
+  UpdateDockVisual(0);
+  LoadPet(id);
+  SourceInitialized += delegate {
+   hwnd = new WindowInteropHelper(this).Handle;
+   hwndSource = HwndSource.FromHwnd(hwnd);
+   hwndSource.AddHook(Input);
+   fgHookProc = delegate { EnsureAboveTaskbar(); };
+   fgHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
+    IntPtr.Zero, fgHookProc, 0, 0, WINEVENT_OUTOFCONTEXT);
+   IntPtr trayHwnd = FindWindow("Shell_TrayWnd", null);
+   if (trayHwnd != IntPtr.Zero) {
+    uint trayPid;
+    uint trayTid = GetWindowThreadProcessId(trayHwnd, out trayPid);
+    if (trayTid != 0 && trayPid != 0) {
+     const uint EVENT_OBJECT_REORDER = 0x8004;
+     trayReorderProc = delegate { EnsureAboveTaskbar(); };
+     trayReorderHook = SetWinEventHook(EVENT_OBJECT_REORDER, EVENT_OBJECT_REORDER,
+      IntPtr.Zero, trayReorderProc, trayPid, trayTid, WINEVENT_OUTOFCONTEXT);
+    }
+   }
+   zGuard = new System.Windows.Threading.DispatcherTimer();
+   zGuard.Interval = TimeSpan.FromMilliseconds(60);
+   zGuard.Tick += delegate { EnsureAboveTaskbar(); };
+   zGuard.Start();
+   SetWindowLong(hwnd, -20, GetWindowLong(hwnd, -20) | 0x08000000);
+   registered = RegisterRawInputDevices(new[] { new Device { page = 1, usage = 6, flags = 256, target = hwnd } }, 1, (uint)Marshal.SizeOf(typeof(Device)));
+   if (!registered) tray.ShowBalloonTip(4000, "小小乐队", "键盘联动不可用，仍可点击角色演奏。", Forms.ToolTipIcon.Warning);
+  };
+  BeginFrames();
+  Loaded += delegate { if(restore>1) SetEnsemble(restore,false); };
+ }
+
+ void CheckDock() {
+  for (int r = 0; r < 6; r++)
+   if (sitBar[r] == null || peekTopArt[r] == null || peekLeftArt[r] == null || peekRightArt[r] == null)
+    throw new Exception("Missing dock art " + r);
+  ResizePet(200);
+  cursorNear = false;
+  var modes = new[] { DockMode.Taskbar, DockMode.PeekTop, DockMode.PeekLeft, DockMode.PeekRight, DockMode.Free };
+  var titles = new[] { "坐任务栏", "顶缘露头", "左缘露头", "右缘露头" };
+  var shot = new RenderTargetBitmap(1200, 360, 96, 96, PixelFormats.Pbgra32);
+  for (int i = 0; i < modes.Length; i++) {
+   LoadPet(0);
+   SetDockMode(modes[i]);
+   Rect w = DockWork();
+   double x0 = Canvas.GetLeft(art), y0 = Canvas.GetTop(art);
+   double x1 = Left + 1.46 * side + x0, y1 = Top + .65 * side + y0;
+   double error = i == 0 ? y1 + art.Height * 845 / 1280 - w.Bottom :
+    i == 1 ? y1 - w.Top : i == 2 ? x1 - w.Left : i == 3 ? x1 + art.Width - w.Right :
+    w.Contains(new Point(x1 + side / 2, y1 + side / 2)) && art.Source == frame ? 0 : 1;
+   if (Math.Abs(error) > .001 || (artHost.Clip != null) != IsPeek) throw new Exception("Dock " + modes[i]);
+   if (i < 4) {
+    artHost.Measure(new Size(side, side));
+    artHost.Arrange(new Rect(0, 0, side, side));
+    artHost.UpdateLayout();
+    var visual = new DrawingVisual();
+    using (var dc = visual.RenderOpen()) {
+     dc.PushTransform(new TranslateTransform(i * 300, 0));
+     dc.DrawRectangle(Brushes.DarkSlateGray, null, new Rect(0, 0, 300, 360));
+     dc.DrawRectangle(Brushes.AliceBlue, null, new Rect(10, 18, 280, 242));
+     dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(54, 54, 54)), null, new Rect(0, 260, 300, 100));
+     double dx = i == 2 ? 10 : i == 3 ? 290 - art.Width : 150 - art.Width / 2;
+     double dy = i == 0 ? 260 - art.Height * 845 / 1280 : i == 1 ? 18 : 139 - art.Height / 2;
+     var brush = new VisualBrush(artHost) { ViewboxUnits = BrushMappingMode.Absolute,
+      Viewbox = new Rect(x0 - dx, y0 - dy, 300, 360), Stretch = Stretch.Fill };
+     dc.DrawRectangle(brush, null, new Rect(0, 0, 300, 360));
+     dc.DrawText(new FormattedText(titles[i], System.Globalization.CultureInfo.CurrentCulture,
+      FlowDirection.LeftToRight, new Typeface("Microsoft YaHei"), 16, Brushes.White, 1.0), new Point(23, 319));
+     dc.Pop();
+    }
+    shot.Render(visual);
+    // Sample the actual bezel contact strip and both sides of the seat line.
+    var pixels = new byte[300 * 360 * 4];
+    shot.CopyPixels(new Int32Rect(i * 300, 0, 300, 360), pixels, 1200, 0);
+    int contact = 0, shoes = 0;
+    for (int y = 18; y < 360; y++)
+     for (int x = 10; x < 290; x++) {
+      int k = (y * 300 + x) * 4;
+      if (y >= 260) {
+       if (x > 95 && y >= 328 && pixels[k] != 54) shoes++;
+      } else if (pixels[k] < 230 && (i == 0 ? y == 259 : i == 1 ? y == 18 : i == 2 ? x == 10 : x == 289))
+       contact++;
+     }
+    if (contact < 3 || (i == 0 && shoes < 100)) throw new Exception("Missing edge contact " + modes[i]);
+   }
+   if (i < 4) {
+    bounceScale = .6; tilt = 1;
+    Render(.75, .5, .016);
+    bool lateral = i >= 2;
+    if (art.RenderTransform != basePose || turn.Angle == 0 || breath.ScaleX <= 1 ||
+        (lateral ? sway.X : sway.Y) != 0 || (lateral ? sway.Y : sway.X) == 0)
+     throw new Exception("Dock motion " + modes[i]);
+    bounceScale = tilt = 0;
+   }
+   double left = Left, top = Top;
+   Switch(1);
+   if (artHost.Clip != null || (i < 4 && (!relayShifted || Top < w.Top - .01))) throw new Exception("Relay pop " + modes[i]);
+   swap -= Duration + 1;
+   Relay();
+   if (relayShifted || dockMode != modes[i] || Math.Abs(Left-left)+Math.Abs(Top-top) > .001 || (artHost.Clip != null) != IsPeek)
+    throw new Exception("Relay restore " + modes[i]);
+  }
+  Rect corner = DockWork();
+  Left = corner.Right - 2.7 * side;
+  Top = corner.Top - .9 * side;
+  ResizePet(360);
+  if (Left + 2.7 * side > corner.Right + .001 || Top + .9 * side < corner.Top - .001)
+   throw new Exception("Free corner resize");
+  var png = new PngBitmapEncoder();
+  png.Frames.Add(BitmapFrame.Create(new FormatConvertedBitmap(shot, PixelFormats.Bgr24, null, 0)));
+  using (var output = File.Create("dock_peek_check.png")) png.Save(output);
+ }
+
+ void Test() {
+  if (hwnd != IntPtr.Zero) throw new InvalidOperationException("Expected a headless test window.");
+  EnsureAboveTaskbar();
+  prefs = Path.GetTempFileName();
+  try { RunTests(); }
+  finally { File.Delete(prefs); }
+ }
+
+ void CheckSnapPreview() {
+  int oldSize=side,oldId=id;
+  DockMode old=dockMode;
+  double ox=Left,oy=Top;
+  ResizePet(136);
+  var sheet=new Canvas { Width=1200,Height=360 };
+  var modes=new[]{DockMode.Taskbar,DockMode.PeekTop,DockMode.PeekLeft,DockMode.PeekRight,DockMode.Free};
+  for(int i=0;i<5;i++) {
+   LoadPet(i);
+   Rect work=new Rect(0,0,300,i==4 ? 760 : 302);
+   double px=i==2 ? 8 : i==3 ? 292 : 150,py=i==0 ? 302 : i==1 ? 8 : i==4 ? 380 : 151;
+   Left=px-Width/2; Top=py-(1.15*side-.37*DockWidth(DockMode.Taskbar)*1.25);
+   double x,y;
+   DockMode mode=PredictSnap(px,py,work,out x,out y);
+   if(mode!=modes[i] || (i<2 && Math.Abs(x+Width/2-px)>=.001) ||
+      ((i==2 || i==3) && Math.Abs(y+1.40*side-py)>=.001)) throw new Exception("Snap pointer "+i);
+   if(i==4) PreviewSnap(px,py,work);
+   Left=x; Top=y;
+   SetDockMode(mode,false,work);
+   if(!(Math.Abs(Left-x)<.001 && Math.Abs(Top-y)<.001)) throw new Exception("Snap drift "+mode);
+   if(i==4) {
+    if(preview!=null) throw new Exception("Free preview");
+    break;
+   }
+   var cell=new Canvas { Width=300,Height=360,ClipToBounds=true,
+    Background=new LinearGradientBrush(Color.FromRgb(221,229,248),Color.FromRgb(255,242,230),65) };
+   sheet.Children.Add(cell); Canvas.SetLeft(cell,i*300);
+   var bar=new Border { Width=300,Height=58,Background=new SolidColorBrush(Color.FromRgb(41,40,58)) };
+   cell.Children.Add(bar); Canvas.SetTop(bar,work.Bottom);
+   var surface=new SnapCanvas();
+   Rect rect=surface.Place(this,mode,work,x,y);
+   var ghost=(Image)surface.Children[0];
+   if(((TextBlock)((Border)surface.Children[2]).Child).Text!=new[]{"坐这里","顶缘探头","左缘探头","右缘探头"}[i])
+    throw new Exception("Snap caption "+mode);
+   if(Math.Abs(rect.X+Canvas.GetLeft(ghost)-Left-Canvas.GetLeft(panel)-Canvas.GetLeft(art))>=.001 ||
+      Math.Abs(rect.Y+Canvas.GetTop(ghost)-Top-Canvas.GetTop(panel)-Canvas.GetTop(art))>=.001 ||
+      Math.Abs(ghost.Width-art.Width)+Math.Abs(ghost.Height-art.Height)>=.001) throw new Exception("Ghost "+mode);
+   cell.Children.Add(surface); Canvas.SetLeft(surface,rect.X); Canvas.SetTop(surface,rect.Y);
+   var mark=new System.Windows.Shapes.Path { Data=Geometry.Parse("M-8,0 L8,0 M0,-8 L0,8 M-5,0 A5,5 0 1 0 5,0 A5,5 0 1 0 -5,0"),
+    Stroke=Brushes.Crimson,StrokeThickness=1.5 };
+   cell.Children.Add(mark); Canvas.SetLeft(mark,px); Canvas.SetTop(mark,py);
+   cell.Children.Add(new Border { Width=300,Height=360,BorderBrush=Brushes.White,BorderThickness=new Thickness(1,0,1,0) });
+  }
+  foreach(double height in new[]{60.0,800.0}) {
+   Rect screen=new Rect(-1200,-100,1200,height);
+   foreach(DockMode edge in new[]{DockMode.PeekLeft,DockMode.PeekRight}) {
+    double px=edge==DockMode.PeekLeft ? screen.Left : screen.Right;
+    Left=px-Width/2; Top=screen.Bottom-.61*side;
+    double x,y;
+    if(PredictSnap(px,screen.Bottom,screen,out x,out y)!=edge) throw new Exception("Corner priority");
+    Left=x; Top=y; SetDockMode(edge,false,screen);
+    double expected=screen.Bottom-Math.Min(height/2,DockWidth(edge)*2/3);
+    if(Math.Abs(Top+1.40*side-expected)>=.001 || Math.Abs(Top-y)>=.001) throw new Exception("Corner clamp");
+   }
+  }
+  sheet.Measure(new Size(1200,360)); sheet.Arrange(new Rect(0,0,1200,360)); sheet.UpdateLayout();
+  var shot=new RenderTargetBitmap(1200,360,96,96,PixelFormats.Pbgra32);
+  shot.Render(sheet);
+  var png=new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(shot));
+  using(var file=File.Create("snap_preview_check.png")) png.Save(file);
+  LoadPet(oldId); ResizePet(oldSize); Left=ox; Top=oy; dockMode=old; UpdateDockVisual(0);
+ }
+
+ void RunTests() {
+  int[] sequence = { 0, 1, 3, 5, 2, 4, 0 };
+  for (int i = 0; i < 6; i++)
+   if (NextRole(sequence[i]) != sequence[i + 1]) throw new Exception("Default sequence");
+  int[] parsed;
+  if (!TryParseOrder("4,2,5,3,1,0", out parsed) || TryParseOrder("0,0,1,2,3,4", out parsed)
+      || TryParseOrder("0,1,2", out parsed)) throw new Exception("Order parsing");
+  for (int i = 0; i < 6; i++) {
+   full[i] = ReadArt("pet" + i, 560);
+   Thumb(i);
+  }
+  InitPoses();
+  CheckDragAndEat();
+  CheckSnapPreview();
+  blinkNext = 4.0;
+  foreach (double sample in new[] { 0.0, 0.24, 0.48, 0.72, 0.96, 1.20, 3.96, 4.0, 4.08, 4.18, 4.28 }) Perform(sample, 0.016);
+  if (!Blinking(4.08) || Blinking(4.28)) throw new Exception("Blink timing");
+  blinkNext = double.PositiveInfinity; blinkStart = -10;
+  Inspect();
+  CheckAccordion();
+  CheckSitBarAnim();
+  CheckEnsemble();
+  bool initialThrough = through;
+  ToggleThrough();
+  if (through == initialThrough) throw new Exception("Through toggle failed");
+  ToggleThrough();
+  if (through != initialThrough) throw new Exception("Through restore failed");
+  var popup = TraySurface();
+  popup.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+  Size measured = popup.DesiredSize;
+  if (measured.Width > 326 || measured.Width < 324) throw new Exception("Tray width " + measured);
+  popup.Arrange(new Rect(measured));
+  popup.UpdateLayout();
+  var trayShot = new RenderTargetBitmap((int)Math.Ceiling(measured.Width), (int)Math.Ceiling(measured.Height), 96, 96, PixelFormats.Pbgra32);
+  trayShot.Render(popup);
+  var trayPic = new PngBitmapEncoder();
+  trayPic.Frames.Add(BitmapFrame.Create(trayShot));
+  using (var output = File.Create("tray_menu.png")) trayPic.Save(output);
+
+  var board = Board();
+  board.Measure(new Size(400, double.PositiveInfinity));
+  if (board.DesiredSize.Width > 376) throw new Exception("Picker overflow " + board.DesiredSize);
+  board.Arrange(new Rect(board.DesiredSize));
+  board.UpdateLayout();
+  var shot = new RenderTargetBitmap(376, (int)Math.Ceiling(board.DesiredSize.Height), 96, 96, PixelFormats.Pbgra32);
+  shot.Render(board);
+  var pic = new PngBitmapEncoder();
+  pic.Frames.Add(BitmapFrame.Create(shot));
+  using (var output = File.Create("picker.png")) pic.Save(output);
+
+  phrase = clock.Elapsed.TotalSeconds;
+  singEnv = 0; bellowsPos = bellowsTarget = 0; bellowsAt = -5; bellowsDir = 1;
+  var sheet = new DrawingVisual();
+  using (var g = sheet.RenderOpen()) {
+   g.DrawRectangle(Brushes.MidnightBlue, null, new Rect(0, 0, 600, 400));
+   for (int i = 0; i < 6; i++) {
+    LoadPet(i);
+    singEnv = 0; bellowsPos = bellowsTarget = 0; bellowsAt = -5; bellowsDir = 1;
+    Perform(clock.Elapsed.TotalSeconds, 0);
+    g.DrawImage(frame.Clone(), new Rect(i % 3 * 200, i / 3 * 200, 200, 200));
+   }
+  }
+  var b = new RenderTargetBitmap(600, 400, 96, 96, PixelFormats.Pbgra32);
+  b.Render(sheet);
+  var enc = new PngBitmapEncoder();
+  enc.Frames.Add(BitmapFrame.Create(b));
+  using (var f = File.Create("preview.png")) enc.Save(f);
+
+  // Verify typing note spawns properly, and relay completion spawns NO note
+  LoadPet(0);
+  Render(0, 0, 0);
+  Hit(true);
+  if (activeNotes != 1) throw new Exception("Typing note failed to spawn");
+  ClearNotes();
+
+  Switch(1);
+  swap -= 1.28;
+  Relay();
+  Save();
+  if (!wide || !relaying || File.ReadAllLines(prefs).Length != 8) throw new Exception("Save");
+  SwapOrder(0, 1);
+  if (NextRole(1) != 0 || File.ReadAllLines(prefs)[5] != "1,0,3,5,2,4") throw new Exception("Swap");
+  ResetOrder();
+  for (int i = 0; i < 6; i++)
+   if (order[i] != sequence[i]) throw new Exception("Reset");
+
+  root.Measure(new Size(Width, Height));
+  root.Arrange(new Rect(0, 0, Width, Height));
+  root.UpdateLayout();
+  var pose = new RenderTargetBitmap(792, 360, 96, 96, PixelFormats.Pbgra32);
+  pose.Render(root);
+  var png = new PngBitmapEncoder();
+  png.Frames.Add(BitmapFrame.Create(pose));
+  using (var file = File.Create("relay.png")) png.Save(file);
+
+  for (int i = 0; i < 6; i++)
+   if (walkFrames[i] == null || walkFrames[i].Length != 16)
+    throw new Exception("Expected 16 walk frames for role " + i);
+  CheckPoses(); CheckLook();
+  swap -= 5;
+  Relay();
+  if (wide || relaying || id != 1 || activeNotes != 0 || art.Opacity != 1) throw new Exception("Relay failed or spawned stray note");
+  int originalSize = side;
+  CheckDock();
+  ResizePet(originalSize);
+  Home();
+  Movie();
+ }
+
+ [STAThread] static int Main(string[] args) {
+  SetProcessDPIAware();
+  try {
+   if (args.Length > 0 && args[0] == "--test") { new Band(true).Test(); return 0; }
+   if (args.Length > 0 && args[0] == "--profile") { measuring = true; report = args[1]; new Application().Run(new Band(false)); return 0; }
+   bool first;
+   using (var guard = new System.Threading.Mutex(true, "Local\\LittleBandDesktop2026", out first)) {
+    if (first) new Application().Run(new Band(false));
+   }
+   return 0;
+  } catch (Exception e) {
+   File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "error.txt"), e.ToString());
+   return 1;
+  }
+ }
+}
+
+partial class Band {
+ bool dragging, fileHover, eatActive;
+ double pressedAt, liftAngle, liftVel, lastLiftX, eatStart;
+ void TryLift(double t, double dt) {
+  if (wide || frozen) return;
+  var q = Forms.Cursor.Position;
+  double sx, sy, dx=q.X-dragStart.X, dy=q.Y-dragStart.Y;
+  GetDpiScale(out sx,out sy);
+  double px=q.X/sx, py=q.Y/sy;
+  double w=DockWidth(DockMode.Taskbar), h=w*1.25;
+  if (!dragging) {
+   if (!armed || (t-pressedAt<.22 && dx*dx+dy*dy<=25)) return;
+   armed=false;
+   dragging=true;
+   HideFood();
+   lastLiftX=dragStart.X/sx;
+   art.Source=liftArt[id];
+   artHost.Clip=null;
+   dockSlide.X=dockSlide.Y=sway.X=sway.Y=0;
+   art.Width=w; art.Height=h;
+   art.RenderTransformOrigin=new Point(.5,.13);
+   Canvas.SetLeft(art,.74*side-w/2);
+   Canvas.SetTop(art,.50*side-h/2);
+  }
+  Left=px-Width/2;
+  Top=py-(1.15*side-.37*h);
+  PreviewSnap(px,py,WorkAreaAt(px,py));
+  if (dt>0) {
+   double vx=(px-lastLiftX)/dt;
+   lastLiftX=px;
+   double target=ClampRange(.022*vx,-26,26)+1.8*Math.Sin(t*7.2);
+   liftVel+=(96*(target-liftAngle)-8*liftVel)*dt;
+   liftAngle=ClampRange(liftAngle+liftVel*dt,-28,28);
+   if (Math.Abs(liftAngle)>=28) liftVel=0;
+  }
+  turn.Angle=liftAngle;
+  breath.ScaleY=1.012+.005*Math.Cos(t*7.2);
+  breath.ScaleX=1;
+ }
+ void EndDragLift(bool snap) {
+  HidePreview();
+  if (!armed && !dragging) return;
+  bool lifted=dragging;
+  armed=dragging=false;
+  if (IsMouseCaptured) ReleaseMouseCapture();
+  if (!lifted) return;
+  turn.Angle=liftVel=liftAngle=0;
+  breath.ScaleX=breath.ScaleY=1;
+  if (snap) { SnapAfterDrag(); EnsureAboveTaskbar(); }
+ }
+
+ [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+ struct ShellDelete {
+  public IntPtr owner;
+  public uint operation;
+  public IntPtr from, to;
+  public ushort flags;
+  public int aborted;
+  public IntPtr mappings, title;
+ }
+ [DllImport("shell32.dll", CharSet=CharSet.Unicode)]
+ static extern int SHFileOperation(ref ShellDelete op);
+
+ static bool CanRecyclePath(string path) {
+  try {
+   if (String.IsNullOrWhiteSpace(path) || path.Length<4 || path[1]!=':' || path[2]!='\\'
+       || path.IndexOfAny(new[]{'*','?','\0','/'})>=0 || path.IndexOf(':',2)>=0) return false;
+   string p=Path.GetFullPath(path).TrimEnd('\\');
+   if (p.Length<=2 || !String.Equals(p,path.TrimEnd('\\'),StringComparison.OrdinalIgnoreCase)
+       || (!File.Exists(p) && !Directory.Exists(p))) return false;
+   if (new DriveInfo(Path.GetPathRoot(p)).DriveType != DriveType.Fixed) return false;
+   string exe=Assembly.GetExecutingAssembly().Location;
+   if (exe.StartsWith(p+"\\",StringComparison.OrdinalIgnoreCase) || String.Equals(exe,p,StringComparison.OrdinalIgnoreCase)) return false;
+   foreach (var folder in new[]{Environment.SpecialFolder.Windows, Environment.SpecialFolder.System,
+     Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86,
+     Environment.SpecialFolder.UserProfile, Environment.SpecialFolder.DesktopDirectory,
+     Environment.SpecialFolder.MyDocuments, Environment.SpecialFolder.LocalApplicationData,
+     Environment.SpecialFolder.ApplicationData}) {
+    string special=Environment.GetFolderPath(folder).TrimEnd('\\');
+    if (String.Equals(p,special,StringComparison.OrdinalIgnoreCase) ||
+        special.StartsWith(p+"\\",StringComparison.OrdinalIgnoreCase)) return false;
+   }
+   return true;
+  } catch { return false; }
+ }
+ bool SendToRecycleBin(List<string> paths,out bool cancelled) {
+  cancelled=false;
+  char[] data=(String.Join("\0",paths)+"\0\0").ToCharArray();
+  var op=new ShellDelete { owner=hwnd, operation=3, flags=0x40|0x10|4|0x400|0x4000 };
+  IntPtr memory=Marshal.AllocHGlobal(data.Length*2);
+  try {
+   Marshal.Copy(data,0,memory,data.Length);
+   op.from=memory;
+   int result=SHFileOperation(ref op);
+   cancelled=op.aborted!=0 || result==1223 || result==0x75;
+   return result==0 && !cancelled;
+  } finally { Marshal.FreeHGlobal(memory); }
+ }
+ static bool CanRecycleBatch(string[] files) {
+  return files != null && files.Length > 0 && Array.TrueForAll(files, CanRecyclePath);
+ }
+ void FoodDrag(object sender, DragEventArgs e) {
+  e.Handled=true;
+  e.Effects=DragDropEffects.None;
+  fileHover=false;
+  if (wide || frozen || through || dragging || (e.AllowedEffects & DragDropEffects.Move)==0 ||
+      !e.Data.GetDataPresent(DataFormats.FileDrop,false)) return;
+  if (e.RoutedEvent!=DragDrop.DropEvent) {
+   fileHover=true; e.Effects=DragDropEffects.Move; return;
+  }
+  var files=e.Data.GetData(DataFormats.FileDrop,false) as string[];
+  if (!CanRecycleBatch(files)) {
+   FoodNotice(files != null && files.Length > 1 ? "包含受保护项目，这批吃不动呀…" : "这个吃不动呀…");
+   return;
+  }
+  var paths=new List<string>(new HashSet<string>(files, StringComparer.OrdinalIgnoreCase));
+  bool cancelled;
+  if (Leader.SendToRecycleBin(paths,out cancelled)) {
+   e.Effects=DragDropEffects.Move;
+   BeginEatAnimation(paths.Count);
+   Leader.PlayEat();
+  } else if (!cancelled) FoodNotice("文件被占用，吃不下去…");
+ }
+
+
+ readonly Canvas food=new Canvas { IsHitTestVisible=false };
+ readonly TextBlock caption=Label("",12,"#79485A");
+ readonly Border pill=new Border { Background=Ink("#FFF3EF"), CornerRadius=new CornerRadius(15),
+  BorderBrush=Ink("#FFC8CA"), BorderThickness=new Thickness(1), Padding=new Thickness(10,5,10,5) };
+ readonly Border paper=new Border { Width=31, Height=39, CornerRadius=new CornerRadius(4),
+  Background=Ink("#FFFAED"), BorderBrush=Ink("#E6AB9A"), BorderThickness=new Thickness(1),
+  RenderTransformOrigin=new Point(.5,.5), IsHitTestVisible=false };
+ readonly TextBlock[] crumbs=new TextBlock[6];
+ readonly MatrixTransform flight=new MatrixTransform();
+ string notice;
+ bool success;
+ void InitFood() {
+  root.Children.Add(food);
+  Panel.SetZIndex(food,100);
+  pill.Child=caption;
+  food.Children.Add(pill);
+  var page=new Canvas();
+  page.Children.Add(new System.Windows.Shapes.Path { Data=Geometry.Parse("M19,0 L29,10 L19,10 Z"), Fill=Ink("#FFA39A") });
+  for(int i=0;i<4;i++) {
+   var line=new Border { Width=i==3?11:19, Height=2, Background=Ink("#BA9399") };
+   Canvas.SetLeft(line,5); Canvas.SetTop(line,13+i*5);
+   page.Children.Add(line);
+  }
+  paper.Child=page;
+  paper.RenderTransform=flight;
+  food.Children.Add(paper);
+  for(int i=0;i<6;i++) {
+   crumbs[i]=Label("✦♥·"[i%3].ToString(),i%3==2?24:15,i%2==0?"#FFCF66":"#FF829E");
+   food.Children.Add(crumbs[i]);
+  }
+  HideFood();
+  DragEnter+=FoodDrag; DragOver+=FoodDrag; Drop+=FoodDrag;
+  DragLeave+=delegate { fileHover=false; };
+ }
+ void HideFood() {
+  fileHover=eatActive=success=false;
+  food.Visibility=paper.Visibility=pill.Visibility=Visibility.Collapsed;
+  foreach(var c in crumbs) c.Visibility=Visibility.Collapsed;
+ }
+ void FoodNotice(string message) {
+  HideFood();
+  notice=message;
+  eatStart=clock.Elapsed.TotalSeconds;
+  eatActive=true;
+ }
+ void BeginEatAnimation(int count) {
+  FoodNotice(count==1?"咔嚓吃掉啦～已放进回收站":"咔嚓吃掉 "+count+" 份 · 已进回收站");
+  success=true;
+ }
+ double Chew(double t) {
+  double u=(t-eatStart-.38)/.72;
+  if(!success || u<0 || u>=1) return 0;
+  double a=Math.Sin(3*Math.PI*u);
+  return a*a;
+ }
+ void DrawFood(double t) {
+  double f=t-eatStart;
+  if(eatActive && f>=1.75) { eatActive=success=false; }
+  if(!fileHover && !eatActive) {
+   if(food.Visibility==Visibility.Visible) HideFood();
+   return;
+  }
+  food.Visibility=Visibility.Visible;
+  double cx=Width/2, ay=.65*side+Canvas.GetTop(art);
+  double mouth=ay+art.Height*(IsPeek?.54:dockMode==DockMode.Free?.34:.36);
+  var area=DockWork();
+  double ceiling=Math.Max(0,area.Top-Top);
+  caption.Text=fileHover?"张嘴接住～ 松手进回收站":notice;
+  pill.Visibility=Visibility.Visible;
+  pill.Measure(new Size(Double.PositiveInfinity,40));
+  double bw=pill.DesiredSize.Width;
+  Canvas.SetLeft(pill,ClampRange(cx-bw/2,Math.Max(0,area.Left-Left)+2,Math.Min(Width,area.Right-Left)-bw-2));
+  Canvas.SetTop(pill,ay-34<ceiling?Math.Min(Height-34,ay+art.Height+1):ay-34);
+  pill.Visibility=fileHover || !success || f>=.12 ? Visibility.Visible:Visibility.Collapsed;
+  pill.Opacity=fileHover?1:ClampRange((1.75-f)/.38,0,1);
+  if(fileHover) {
+   double hop=Math.Abs(Math.Sin(t*8));
+   turn.Angle+=3*Math.Sin(t*8);
+   breath.ScaleY+=.04*hop;
+   if(!IsPeek) sway.Y-=side*.025*hop;
+  }
+  double bite=Chew(t);
+  breath.ScaleX+=.085*bite; breath.ScaleY-=.105*bite;
+  turn.Angle+=5*bite*Math.Sin((f-.38)*Math.PI/.24);
+  paper.Visibility=success && f<.42?Visibility.Visible:Visibility.Collapsed;
+  if(paper.Visibility==Visibility.Visible) {
+   double u=f/.42, k=1.15-u;
+   var matrix=Matrix.Identity;
+   matrix.Scale(k,k); matrix.Rotate(-34+u*64);
+   flight.Matrix=matrix;
+   Canvas.SetLeft(paper,cx-15+(dockMode==DockMode.PeekRight?-1:1)*side*.32*Math.Sin(Math.PI*u));
+   Canvas.SetTop(paper,mouth-19-Math.Min(side*.55,Math.Max(0,mouth-ceiling-25))*(1-u*u));
+  }
+  for(int i=0;i<6;i++) {
+   var c=crumbs[i];
+   c.Visibility=success && f>=.38 && f<1.10?Visibility.Visible:Visibility.Collapsed;
+   if(c.Visibility!=Visibility.Visible) continue;
+   double u=(f-.38)/.72, a=i*Math.PI/3+.28, r=side*.41*Math.Sqrt(u);
+   c.Opacity=1-u*u;
+   Canvas.SetLeft(c,cx-6+r*Math.Cos(a));
+   Canvas.SetTop(c,mouth-10+r*Math.Sin(a)+side*.17*u*u);
+  }
+ }
+ void CheckDragAndEat() {
+  var visual=new DrawingVisual();
+  using(var g=visual.RenderOpen()) {
+   g.DrawRectangle(Ink("#232B3D"),null,new Rect(0,0,1200,320));
+   for(int i=0;i<6;i++) {
+    if(liftArt[i]==null) throw new Exception("lift"+i);
+    double cx=100+i*200;
+    g.PushTransform(new RotateTransform(new[]{-14,-9,-4,5,10,15}[i],cx,30+260*.13));
+    g.DrawImage(liftArt[i],new Rect(cx-104,30,208,260));
+    g.Pop();
+   }
+  }
+  var bitmap=new RenderTargetBitmap(1200,320,96,96,PixelFormats.Pbgra32);
+  bitmap.Render(visual);
+  var png=new PngBitmapEncoder();
+  png.Frames.Add(BitmapFrame.Create(bitmap));
+  using(var stream=File.Create("lift_check.png")) png.Save(stream);
+  if(Marshal.SizeOf(typeof(ShellDelete))!=56) throw new Exception("Shell ABI");
+  foreach(string p in new[]{null,"",@"C:\",Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+   Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),Assembly.GetExecutingAssembly().Location,AppDomain.CurrentDomain.BaseDirectory})
+   if(CanRecyclePath(p)) throw new Exception("Unsafe path "+p);
+  string temp=Path.GetTempFileName();
+  try {
+   string exe = Assembly.GetExecutingAssembly().Location;
+   if (!CanRecyclePath(temp) || !CanRecycleBatch(new[]{temp}) ||
+       CanRecyclePath(temp + "*") || CanRecyclePath(@"\\server\share\") ||
+       CanRecycleBatch(null) || CanRecycleBatch(new string[0]) ||
+       CanRecycleBatch(new[]{temp, exe}) || CanRecycleBatch(new[]{exe, temp}) ||
+       CanRecycleBatch(new[]{temp, null}))
+    throw new Exception("Recycle batch preflight");
+  }
+  finally { File.Delete(temp); }
+  BeginEatAnimation(2);
+  DrawFood(eatStart+.20);
+  if(paper.Visibility!=Visibility.Visible) throw new Exception("paper");
+  DrawFood(eatStart+.60);
+  if(crumbs[0].Visibility!=Visibility.Visible || pill.Visibility!=Visibility.Visible) throw new Exception("crumbs");
+  DrawFood(eatStart+2);
+  if(eatActive || food.Visibility!=Visibility.Collapsed || paper.Visibility!=Visibility.Collapsed || pill.Visibility!=Visibility.Collapsed || crumbs[0].Visibility!=Visibility.Collapsed) throw new Exception("food reset");
+  turn.Angle=0; breath.ScaleX=breath.ScaleY=1;
+ }
+}
+
+

@@ -1,0 +1,13 @@
+*.exe
+*.zip
+error.txt
+after_*.txt
+动作预览.html
+/小小乐队/*_check.png
+/小小乐队/picker.png
+/小小乐队/tray_menu.png
+/小小乐队/motion.png
+/小小乐队/preview.png
+/小小乐队/relay.png
+Thumbs.db
+.DS_Store

@@ -1,0 +1,496 @@
+﻿using System;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Input;
+using System.IO;
+using System.Reflection;
+
+partial class Band {
+ static readonly string[] tones = { "#FFE6E3", "#FFF1CB", "#DFF0FF", "#FFE3EF", "#F6EADB", "#E5E6FA" };
+ static readonly System.Collections.Generic.Dictionary<string, Brush> inks = new System.Collections.Generic.Dictionary<string, Brush>();
+ static Brush Ink(string s) {
+  Brush b;
+  if (!inks.TryGetValue(s, out b)) {
+   b = (Brush)new BrushConverter().ConvertFromString(s);
+   b.Freeze();
+   inks[s] = b;
+  }
+  return b;
+ }
+
+ static readonly FontFamily uiFont = new FontFamily("Microsoft YaHei UI");
+ static TextBlock Label(string s, double size, string color) {
+  return new TextBlock { Text = s, FontSize = size, Foreground = Ink(color), FontFamily = uiFont, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+ }
+
+ static Border Chip(string text, double width, Action action, bool active = true) {
+  var label = Label(text, 13, "#44354F");
+  label.HorizontalAlignment = HorizontalAlignment.Center;
+  var b = new Border { Child = label, Width = width, Height = 34, CornerRadius = new CornerRadius(12), Background = Ink("#F2ECF5"), Cursor = Cursors.Hand, Margin = new Thickness(3) };
+  if (active) {
+   b.MouseEnter += delegate { b.Background = Ink("#E4D6FF"); };
+   b.MouseLeave += delegate { b.Background = Ink("#F2ECF5"); };
+  } else {
+   b.Cursor = Cursors.Arrow;
+   b.Opacity = 0.35;
+  }
+  b.MouseLeftButtonUp += (sender, e) => { e.Handled = true; if (active) action(); };
+  return b;
+ }
+
+ Window chooser;
+ bool editingOrder;
+ int swapSlot = -1;
+
+ void RefreshBoard(bool edit, int selected = -1) {
+  editingOrder = edit;
+  swapSlot = selected;
+  chooser.Content = Board();
+ }
+
+ Border MoveChip(int slot, int delta) {
+  var chip = Chip(delta < 0 ? "◀" : "▶", 36, () => {
+   MoveOrder(slot, delta);
+   RefreshBoard(true);
+  }, slot + delta >= 0 && slot + delta < 6);
+  chip.Height = 24;
+  return chip;
+ }
+ BitmapSource[] thumbs = new BitmapSource[6];
+ BitmapSource Thumb(int i) {
+  if (thumbs[i] == null) {
+   using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("pet" + i)) {
+    var b = new BitmapImage();
+    b.BeginInit();
+    b.CacheOption = BitmapCacheOption.OnLoad;
+    b.StreamSource = s;
+    b.DecodePixelWidth = 180;
+    b.EndInit();
+    b.Freeze();
+    thumbs[i] = b;
+   }
+  }
+  return thumbs[i];
+ }
+
+ Border Board() {
+  var stack = new StackPanel();
+  var header = new DockPanel { Margin = new Thickness(5, 0, 3, 10) };
+  var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+  if (editingOrder) {
+   buttons.Children.Add(Chip("恢复默认", 74, () => { ResetOrder(); RefreshBoard(true); }));
+   buttons.Children.Add(Chip("完成", 56, () => RefreshBoard(false)));
+  } else {
+   buttons.Children.Add(Chip("调顺序", 66, () => RefreshBoard(true)));
+   buttons.Children.Add(Chip("随机接唱", 78, () => Pick((id + random.Next(1, 6)) % 6)));
+  }
+  DockPanel.SetDock(buttons, Dock.Right);
+  header.Children.Add(buttons);
+  header.Children.Add(Label(editingOrder ? "调整顺序" : "小小乐队", 21, "#352841"));
+  stack.Children.Add(header);
+
+  var cards = new WrapPanel { Width = 342 };
+  for (int slot = 0; slot < 6; slot++) {
+   int pos = slot, r = order[slot];
+   bool selected = editingOrder ? swapSlot == pos : OnStage(r)!=null;
+   int size = editingOrder ? 62 : 78;
+   var content = new StackPanel();
+   var pic = new Image { Source = Thumb(r), Width = size, Height = size, RenderTransformOrigin = new Point(0.5, 0.8) };
+   content.Children.Add(pic);
+   var name = Label((editingOrder ? (slot + 1) + ". " : id == r ? "● " : (slot + 1) + "  ") + names[r], 13, id == r ? "#7644BF" : "#3D3144");
+   name.HorizontalAlignment = HorizontalAlignment.Center;
+   content.Children.Add(name);
+   if (editingOrder) {
+    var moves = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+    moves.Children.Add(MoveChip(pos, -1));
+    moves.Children.Add(MoveChip(pos, 1));
+    content.Children.Add(moves);
+   }
+   var tile = new Border {
+    Width = 106, Height = editingOrder ? 126 : 118, Padding = new Thickness(2, 4, 2, 2), Margin = new Thickness(4),
+    CornerRadius = new CornerRadius(17), Background = Ink(tones[r]), BorderThickness = new Thickness(2),
+    BorderBrush = selected ? Ink("#8957CB") : Brushes.Transparent, Child = content, Cursor = Cursors.Hand, ToolTip = names[r]
+   };
+   tile.MouseMove += (s, e) => { var p = e.GetPosition(tile); pic.RenderTransform = new RotateTransform((p.X - 53) / 9); if (!selected) tile.BorderBrush = Ink("#AE87E4"); };
+   tile.MouseLeave += delegate { pic.RenderTransform = Transform.Identity; tile.BorderBrush = selected ? Ink("#8957CB") : Brushes.Transparent; };
+   tile.MouseLeftButtonUp += delegate {
+    if (!editingOrder) { Pick(r); return; }
+    if (swapSlot < 0) { RefreshBoard(true, pos); return; }
+    SwapOrder(swapSlot, pos);
+    RefreshBoard(true);
+   };
+   cards.Children.Add(tile);
+  }
+  stack.Children.Add(cards);
+  if (!editingOrder) {
+   var row = new WrapPanel { Width = 342, Margin = new Thickness(0, 10, 0, 0) };
+   row.Children.Add(Chip("－", 42, () => ResizePet(side - 20)));
+   row.Children.Add(Chip("＋", 42, () => ResizePet(side + 20)));
+   row.Children.Add(Chip(sound ? "关闭声音" : "开启声音", 82, () => { sound = !sound; chooser.Content = Board(); Save(); if (sound) Play(); }));
+   row.Children.Add(Chip(frozen ? "继续" : "暂停", 64, () => { Pause(); chooser.Content = Board(); }));
+   row.Children.Add(Chip("更多…", 80, ShowTrayMenu));
+   stack.Children.Add(row);
+   var docks = new WrapPanel { Width = 342 };
+   var modes = new[] { DockMode.Taskbar, DockMode.PeekTop, DockMode.PeekLeft, DockMode.PeekRight };
+   var titles = new[] { "坐任务栏", "顶缘露头", "左缘露头", "右缘露头" };
+   for (int i = 0; i < modes.Length; i++) {
+    DockMode mode = modes[i];
+    var chip = Chip(titles[i], 79, () => { ToggleDock(mode); chooser.Content = Board(); });
+    if (mode == dockMode) {
+     chip.Background = Ink("#E4D6FF");
+     ((TextBlock)chip.Child).Foreground = Ink("#7644BF");
+     chip.MouseLeave += delegate { chip.Background = Ink("#E4D6FF"); };
+    }
+    docks.Children.Add(chip);
+   }
+   stack.Children.Add(docks);
+   stack.Children.Add(GroupStrip(false));
+  }
+  var tip = Label(editingOrder ? "点击两位互换，或点 ◀ ▶ 调整\n" + FormatOrderNames()
+   : "顺序：" + FormatOrderNames() + "\n双击换人 · 长按拖动拎起 · 拖文件进回收站", 11, "#766883");
+  tip.TextAlignment = TextAlignment.Center;
+  tip.MaxWidth = 342;
+  tip.TextWrapping = TextWrapping.Wrap;
+  tip.HorizontalAlignment = HorizontalAlignment.Center;
+  tip.Margin = new Thickness(0, 10, 0, 0);
+  stack.Children.Add(tip);
+  return new Border { Background = Ink("#FFFDFC"), CornerRadius = new CornerRadius(23), BorderThickness = new Thickness(1), BorderBrush = Ink("#D9CCE5"), Padding = new Thickness(14), Child = stack };
+ }
+
+ void Pick(int r) { if (chooser != null) chooser.Close(); Switch(r); }
+
+ void Choose(bool editOrder = false) {
+  if (chooser != null) { RefreshBoard(editOrder); chooser.Activate(); return; }
+  editingOrder = editOrder;
+  swapSlot = -1;
+  var w = new Window {
+   WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, AllowsTransparency = true,
+   Background = Brushes.Transparent, Topmost = true, ShowInTaskbar = false,
+   SizeToContent = SizeToContent.WidthAndHeight, Content = Board(), Owner = this
+  };
+  chooser = w;
+  var work = WorkAreaAt(Left + Width / 2, Top + side * 1.28);
+  w.Left = Math.Max(work.Left, Math.Min(Left + Width / 2 - 186, work.Right - 378));
+  w.Top = Math.Max(work.Top, Math.Min(Top + side * 0.65 - 422, work.Bottom - 500));
+  w.Deactivated += delegate { if (w.IsVisible) w.Close(); };
+  w.Closed += delegate { editingOrder = false; swapSlot = -1; chooser = null; EnsureAboveTaskbar(); };
+  w.KeyDown += (s, e) => { if (e.Key == Key.Escape) w.Close(); };
+  w.Show();
+  w.Activate();
+ }
+
+ TextBlock affection = Label("♥", 20, "#FF5975");
+ TextBlock twinkle = Label("✦", 17, "#FFBB38");
+ double touched = -10, stroke = -10, nearX, nearY, pat;
+ bool headPat;
+ double direction = 1;
+
+ void Touch(Point p, bool clicked) {
+  if (frozen || relaying) return;
+  double u = (p.X - (Canvas.GetLeft(art) + dockSlide.X)) / art.Width, v = (p.Y - (Canvas.GetTop(art) + dockSlide.Y)) / art.Height;
+  // Hair/head top is roughly v in [0, 0.44]. Clicking lower body triggers motion/sound WITHOUT notes.
+  headPat = !clicked || IsPeek || v < 0.44;
+  direction = u < 0.5 ? -1 : 1;
+  touched = clock.Elapsed.TotalSeconds;
+  lastActiveTime = touched;
+  affection.Text = headPat ? "♥" : "✦ !";
+  affection.Foreground = Ink(headPat ? "#FF5975" : "#FFAE24");
+  if (clicked && !headPat) Hit(false);
+ }
+
+ void React(Point p, double t) {
+  double hx = (Canvas.GetLeft(art) + dockSlide.X) + art.Width * .5;
+  double hy = (Canvas.GetTop(art) + dockSlide.Y) + art.Height * (IsPeek ? .45 : dockMode == DockMode.Free ? .17 : .23);
+  double u = (p.X - hx) / side;
+  double vHead = (p.Y - hy) / side;
+  double vBody = IsPeek ? vHead : vHead - .26;
+  double f = t - touched;
+  pat = f < 0.82 ? Math.Sin(f * Math.PI / 0.82) * Math.Sin(f * 14) : 0;
+
+  // Hover-stroke ONLY inside actual hair/head zone; never triggers Hit() or notes.
+  bool overHair = Math.Abs(u) < 0.30 && Math.Abs(vHead) < 0.16;
+  if (!through && !relaying && overHair && Math.Abs(u - nearX) + Math.Abs(vHead - nearY) > 0.025 && t - stroke > 0.78) {
+   Touch(p, false);
+   stroke = t;
+  }
+  nearX = u;
+  nearY = vHead;
+
+  double d = Math.Sqrt(u * u + vBody * vBody);
+  cursorNear = !through && !relaying && d < 0.58;
+  double twOp = (!through && !relaying) ? Math.Max(0, 1 - d * 1.72) * (0.8 + 0.2 * Math.Sin(t * 9)) : 0;
+  if (twOp > 0.008) {
+   if (twinkle.Visibility != Visibility.Visible) twinkle.Visibility = Visibility.Visible;
+   twinkle.Opacity = twOp;
+   Canvas.SetLeft(twinkle, p.X + 8);
+   Canvas.SetTop(twinkle, p.Y - 20);
+  } else if (twinkle.Visibility != Visibility.Collapsed) {
+   twinkle.Opacity = 0;
+   twinkle.Visibility = Visibility.Collapsed;
+  }
+
+  if (f < 0.85 && !relaying) {
+   affection.Opacity = Math.Sin(f * Math.PI / 0.85);
+   Canvas.SetLeft(affection, hx + side * (-.08 + direction * (0.34 + 0.08 * f)));
+   Canvas.SetTop(affection, hy - side * (.04 + f * .36));
+  } else {
+   affection.Opacity = 0;
+  }
+ }
+
+ // Synthetic plucked string, paired reeds and vowel resonances. No recordings.
+ bool sound;
+ System.Media.SoundPlayer player = new System.Media.SoundPlayer();
+ byte[,][] clips = new byte[6, 5][];
+ int pitch;
+ double lastSound = -2;
+ readonly object audioLock = new object();
+
+ byte[] eatClip;
+ void PlayEat() {
+  if (!sound) return;
+  lock (audioLock) {
+   if (eatClip == null) {
+    using (var m = new MemoryStream())
+    using (var w = new BinaryWriter(m)) {
+     int n = 31200;
+     w.Write(0x46464952); w.Write(36+n*2); w.Write(0x45564157); w.Write(0x20746d66);
+     w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(24000); w.Write(48000);
+     w.Write((short)2); w.Write((short)16); w.Write(0x61746164); w.Write(n*2);
+     var noise = new Random(29);
+     for (int i=0; i<n; i++) {
+      double t=i/24000.0, u=t-.38, v=0;
+      if (u>=0 && u<.44) {
+       u %= .22;
+       v=(noise.NextDouble()-.5)*15000*Math.Exp(-32*u)*(1+.5*Math.Sin(370*u));
+      }
+      if (t>=.82) {
+       u=t<.98?t-.82:t-.98;
+       v=6500*Math.Sin(2*Math.PI*u*(t<.98?1046.5:1318.5))*Math.Exp(-14*u)*Math.Min(1,u*300);
+      }
+      w.Write((short)v);
+     }
+     eatClip=m.ToArray();
+    }
+   }
+   try { player.Stream=new MemoryStream(eatClip,false); player.Play(); } catch { }
+  }
+ }
+ void Play() { PlayRole(id); }
+ void PlayRole(int roleId) {
+  double now = clock.Elapsed.TotalSeconds;
+  if (now - lastSound < 0.115) return;
+  lastSound = now;
+  int k = (pitch++) % 5;
+  int curId = roleId;
+  if (clips[curId, k] == null) {
+   double hz = new double[] { 261.63, 329.63, 392.0, 440.0, 329.63 }[k] * (curId == 5 ? 0.75 : 1.0);
+   using (var m = new MemoryStream()) {
+    using (var w = new BinaryWriter(m)) {
+     int n = 9600;
+     w.Write(0x46464952); w.Write(36 + n * 2); w.Write(0x45564157); w.Write(0x20746d66);
+     w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(24000); w.Write(48000);
+     w.Write((short)2); w.Write((short)16); w.Write(0x61746164); w.Write(n * 2);
+     double gain = curId == 0 ? 8200 : curId == 2 ? 6200 : 6400;
+     for (int i = 0; i < n; i++) {
+      double t = i / 24000.0, a = 6.283185 * hz * t, v = 0;
+      if (curId == 0) v = (Math.Sin(a) + 0.56 * Math.Sin(2 * a) + 0.36 * Math.Sin(3 * a) * Math.Exp(-14 * t)) * Math.Exp(-7.2 * t);
+      else if (curId == 2) v = 0.55 * (Math.Sin(a) + Math.Sin(a * 1.008)) + 0.25 * Math.Sin(3 * a);
+      else for (int j = 1; j < 10; j++) {
+       double h = hz * j;
+       v += Math.Sin((a + 0.16 * Math.Sin(33 * t)) * j) * (0.48 / j + 0.4 * Math.Exp(-Math.Pow((h - 730) / 175, 2)) + 0.2 * Math.Exp(-Math.Pow((h - 1190) / 190, 2)));
+      }
+      double sample = gain * v * Math.Min(1, t * (curId == 0 ? 420 : 35)) * Math.Min(1, (0.4 - t) * 5);
+      w.Write((short)Math.Max(-32767, Math.Min(32767, sample)));
+     }
+    }
+    clips[curId, k] = m.ToArray();
+   }
+  }
+  lock (audioLock) {
+   try {
+    var ms = new MemoryStream(clips[curId, k], false);
+    player.Stream = ms;
+    player.Play();
+   } catch { }
+  }
+ }
+
+ void DisposeAudio() {
+  lock (audioLock) {
+   try { player.Stop(); player.Dispose(); } catch { }
+  }
+ }
+}
+
+partial class Band {
+ Window trayMenu;
+
+ static Border TrayButton(string text, double width, double height, Action click,
+     string fill = "#F2ECF5", string color = "#44354F", string hover = "#E4D6FF") {
+  var label = Label(text, 12, color);
+  label.HorizontalAlignment = HorizontalAlignment.Center;
+  var b = new Border { Width = width, Height = height, Child = label, Background = Ink(fill),
+   CornerRadius = new CornerRadius(11), Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
+  b.MouseEnter += delegate { b.Background = Ink(hover); };
+  b.MouseLeave += delegate { b.Background = Ink(fill); };
+  b.MouseLeftButtonUp += (sender, e) => { e.Handled = true; click(); };
+  return b;
+ }
+
+ static StackPanel TrayRow(double gap, params FrameworkElement[] items) {
+  var row = new StackPanel { Orientation = Orientation.Horizontal };
+  foreach (var item in items) {
+   if (row.Children.Count > 0) item.Margin = new Thickness(gap, 0, 0, 0);
+   row.Children.Add(item);
+  }
+  return row;
+ }
+
+ static Border TrayDivider() {
+  return new Border { Height = 1, Background = Ink("#EFE8F5"), Margin = new Thickness(0,8,0,8) };
+ }
+
+ static Border TraySwitch(string text, bool on, Action click) {
+  var row = TrayButton(text, 274, 34, click, "#00FFFFFF", "#44354F", "#F6F0FC");
+  var label = (TextBlock)row.Child;
+  label.HorizontalAlignment = HorizontalAlignment.Left;
+  row.Child = null;
+  var content = new Grid { Margin = new Thickness(9,0,9,0) };
+  content.Children.Add(label);
+  content.Children.Add(new Border {
+   HorizontalAlignment = HorizontalAlignment.Right, Width = 34, Height = 18,
+   CornerRadius = new CornerRadius(9), Background = Ink(on ? "#8957CB" : "#D7CEE3"),
+   Child = new System.Windows.Shapes.Ellipse { Width = 14, Height = 14, Fill = Brushes.White,
+    Margin = new Thickness(2), HorizontalAlignment = on ? HorizontalAlignment.Right : HorizontalAlignment.Left }
+  });
+  row.Child = content;
+  return row;
+ }
+
+ Action AfterTrayClose(Action action) {
+  return delegate { if (trayMenu != null) trayMenu.Close(); action(); };
+ }
+
+ Border TrayBoard() {
+  var stack = new StackPanel();
+  var header = new DockPanel();
+  var tools = TrayRow(4, TrayButton("选角",48,28,AfterTrayClose(() => Choose(false))),
+   TrayButton("调顺序",58,28,AfterTrayClose(() => Choose(true))));
+  DockPanel.SetDock(tools, Dock.Right);
+  header.Children.Add(tools);
+  header.Children.Add(new Border { Width = 36, Height = 36, CornerRadius = new CornerRadius(12),
+   Background = Ink(tones[id]), Margin = new Thickness(0,0,8,0), Child = new Image { Source = Thumb(id) } });
+  var title = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+  title.Children.Add(Label("小小乐队",16,"#352841"));
+  title.Children.Add(Label("当前值班 · " + names[id],11,"#8B7B99"));
+  header.Children.Add(title);
+  stack.Children.Add(header);
+
+  var faces = TrayRow(0);
+  faces.Margin = new Thickness(0,10,0,8);
+  for (int slot = 0; slot < 6; slot++) {
+   int r = order[slot];
+   bool active = OnStage(r)!=null;
+   var face = TrayButton(names[r],42,56,AfterTrayClose(() => Switch(r)),tones[r],"#44354F",tones[r]);
+   face.Margin = new Thickness(slot == 0 ? 0 : 4,0,0,0);
+   face.BorderThickness = new Thickness(2);
+   Brush normal = active ? Ink("#8957CB") : Brushes.Transparent;
+   face.BorderBrush = normal;
+   face.MouseEnter += delegate { face.BorderBrush = Ink("#8957CB"); };
+   face.MouseLeave += delegate { face.BorderBrush = normal; };
+   var body = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+   body.Children.Add(new Image { Width = 28, Height = 28, Source = Thumb(r) });
+   var name = Label(names[r],11,active ? "#7644BF" : "#44354F");
+   name.HorizontalAlignment = HorizontalAlignment.Center;
+   body.Children.Add(name);
+   face.Child = body;
+   faces.Children.Add(face);
+  }
+  faces.HorizontalAlignment = HorizontalAlignment.Center;
+  stack.Children.Add(faces);
+  stack.Children.Add(TrayRow(6,
+   TrayButton("♫ 下一位登场",134,32,AfterTrayClose(EnsembleDoubleClick)),
+   TrayButton("✦ 随机接唱",134,32,AfterTrayClose(() => Switch((id + random.Next(1,6)) % 6)))));
+  stack.Children.Add(TrayDivider());
+
+  var dock = TrayRow(0);
+  var modes = new[] { DockMode.Taskbar, DockMode.PeekTop, DockMode.PeekLeft, DockMode.PeekRight };
+  var captions = new[] { "坐任务栏", "顶缘", "左缘", "右缘" };
+  for (int i = 0; i < modes.Length; i++) {
+   DockMode mode = modes[i];
+   bool active = mode == dockMode;
+   dock.Children.Add(TrayButton(captions[i],68.5,30,() => ToggleDock(mode),
+    active ? "#E4D6FF" : "#00FFFFFF", active ? "#7644BF" : "#44354F"));
+  }
+  stack.Children.Add(new Border { Background = Ink("#F6F0FC"), CornerRadius = new CornerRadius(11), Child = dock });
+  stack.Children.Add(GroupStrip(true));
+  var size = Label("尺寸 " + side,12,"#655573");
+  size.Width = 84;
+  size.TextAlignment = TextAlignment.Center;
+  var sizing = TrayRow(6,TrayButton("－",38,30,() => ResizePet(side - 25)),size,
+   TrayButton("＋",38,30,() => ResizePet(side + 25)),TrayButton(ensembleCount>1?"排排坐整齐":"回右下角",96,30,Home));
+  sizing.Margin = new Thickness(0,6,0,0);
+  stack.Children.Add(sizing);
+  stack.Children.Add(TrayDivider());
+  stack.Children.Add(TraySwitch("🔊  声音开关",sound,delegate {
+   sound = !sound; Save(); if (sound) Play(); RefreshTrayMenu();
+  }));
+  stack.Children.Add(TraySwitch("⏸  暂停互动",frozen,Pause));
+  stack.Children.Add(TraySwitch("👻  鼠标穿透（点此恢复）",through,ToggleThrough));
+  stack.Children.Add(TrayDivider());
+  stack.Children.Add(TrayRow(6,
+   TrayButton("🗑 打开回收站",134,34,AfterTrayClose(() => System.Diagnostics.Process.Start("shell:RecycleBinFolder"))),
+   TrayButton("退出小小乐队",134,34,AfterTrayClose(Close),"#FFF0F2","#C64359","#FFDDE2")));
+  return new Border { Width = 304, Background = Ink("#FFFDFC"), CornerRadius = new CornerRadius(20),
+   BorderThickness = new Thickness(1), BorderBrush = Ink("#D9CCE5"), Padding = new Thickness(14), Child = stack };
+ }
+
+ Grid TraySurface() {
+  var frame = new Grid { Margin = new Thickness(10), Effect = new System.Windows.Media.Effects.DropShadowEffect {
+   BlurRadius = 16, ShadowDepth = 3, Opacity = .16, Color = (Color)ColorConverter.ConvertFromString("#2B1F3A") } };
+  frame.Children.Add(TrayBoard());
+  var surface = new Grid();
+  surface.Children.Add(frame);
+  return surface;
+ }
+
+ void RefreshTrayMenu() {
+  if (trayMenu == null) return;
+  var frame = (Grid)((Grid)trayMenu.Content).Children[0];
+  frame.Children.Clear();
+  frame.Children.Add(TrayBoard());
+ }
+
+ void ShowTrayMenu() {
+  if (!IsVisible) return;
+  if (chooser != null) chooser.Close();
+  if (trayMenu != null) trayMenu.Close();
+  var cursor = System.Windows.Forms.Cursor.Position;
+  double sx, sy;
+  GetDpiScale(out sx,out sy);
+  double px = cursor.X / sx, py = cursor.Y / sy;
+  Rect work = WorkAreaAt(px,py);
+  var surface = TraySurface();
+  surface.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
+  Size natural = surface.DesiredSize;
+  double scale = Math.Min(1, Math.Min((work.Width - 12) / natural.Width, (work.Height - 12) / natural.Height));
+  if (scale < 1) surface.LayoutTransform = new ScaleTransform(scale,scale);
+  var w = new Window {
+   Owner = this, WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
+   Topmost = true, ShowInTaskbar = false, ResizeMode = ResizeMode.NoResize,
+   SizeToContent = SizeToContent.WidthAndHeight, Content = surface,
+   Left = ClampRange(px - natural.Width * scale / 2, work.Left + 6, work.Right - natural.Width * scale - 6),
+   Top = ClampRange(py - natural.Height * scale, work.Top + 6, work.Bottom - natural.Height * scale - 6)
+  };
+  trayMenu = w;
+  w.Deactivated += delegate { if (w.IsVisible) w.Close(); };
+  w.KeyDown += (s,e) => { if (e.Key == Key.Escape) w.Close(); };
+  w.Closed += delegate { trayMenu = null; EnsureAboveTaskbar(); };
+  w.Show();
+  SetForegroundWindow(new System.Windows.Interop.WindowInteropHelper(w).Handle);
+  w.Activate();
+ }
+}

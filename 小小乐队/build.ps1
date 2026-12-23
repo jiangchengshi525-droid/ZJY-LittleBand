@@ -1,0 +1,44 @@
+﻿param([ValidateSet('LittleBand6.exe','Baseline.exe')][string]$OutputName='LittleBand6.exe')
+$ErrorActionPreference='Stop'
+Set-Location $PSScriptRoot
+$fx="$env:windir\Microsoft.NET\Framework64\v4.0.30319"
+$files=@(Get-ChildItem '../音乐桌宠六人组/*.png' | Sort-Object Name)
+if($files.Count -ne 6){throw 'Expected six PNGs'}
+$res=for($i=0;$i -lt 6;$i++){"/resource:$($files[$i].FullName),pet$i"}
+for($i=0;$i -lt 6;$i++){
+ foreach($pair in @('拎起,lift','坐栏,sitbar','顶趴,peektop','左趴,peekleft','右趴,peekright')){
+  $dir,$tag=$pair.Split(',')
+  $path="../$dir/$i.png"
+  if(!(Test-Path -LiteralPath $path -PathType Leaf)){throw "角色 $i 缺少停靠插画 $path"}
+  $res+="/resource:$path,$tag$i"
+ }
+ $res+="/resource:../站姿/$i.png,stand$i"
+ $res+="/resource:../侧走/$i.png,side$i"
+ $res+="/resource:../侧走B/$i.png,sideb$i"
+ $res+="/resource:../接班/$i.png,walk$i"
+ $res+="/resource:../回头/$i.png,look$i"
+ $vdir="../过渡视频帧/$i"
+ if(Test-Path $vdir){
+  $vframes=@(Get-ChildItem -LiteralPath $vdir -File -Force -Filter '*.png' | Sort-Object Name)
+  $expected=@(0..19 | ForEach-Object { 'frame_{0:D2}.png' -f $_ })
+  if (($vframes.Name -join ',') -cne ($expected -join ',')) {
+   throw "角色 $i 的 $vdir 必须恰好包含 frame_00.png 至 frame_19.png 的连续 20 张 PNG，请检查缺帧、编号或多余图片。"
+  }
+  for($k=0;$k -lt $vframes.Count;$k++){
+   $tag="vid${i}_"+$k.ToString('00')
+   $res+="/resource:$($vframes[$k].FullName),$tag"
+  }
+ }
+ $wdir="../走路视频帧/$i"
+ if(!(Test-Path -LiteralPath $wdir -PathType Container)){ throw "角色 $i 缺少走路视频帧目录 $wdir，请补齐 16 张 PNG。" }
+ $wframes=@(Get-ChildItem -LiteralPath $wdir -File -Force -Filter '*.png' | Sort-Object Name)
+ $expected=@(0..15 | ForEach-Object { 'frame_{0:D2}.png' -f $_ })
+ if (($wframes.Name -join ',') -cne ($expected -join ',')) {
+  throw "角色 $i 的 $wdir 必须恰好包含 frame_00.png 至 frame_15.png 的连续 16 张 PNG，请检查缺帧、编号或多余图片。"
+ }
+ for($k=0;$k -lt $wframes.Count;$k++){
+  $res+="/resource:$($wframes[$k].FullName),wvid${i}_$($k.ToString('00'))"
+ }
+}
+& "$fx\csc.exe" /nologo /langversion:5 /win32icon:band.ico /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$OutputName" /r:"$fx\WPF\WindowsBase.dll" /r:"$fx\WPF\PresentationCore.dll" /r:"$fx\WPF\PresentationFramework.dll" /r:System.Xaml.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll @res Band.cs BandMate.cs Extras.cs Stage.cs Timing.cs
+if($LASTEXITCODE){throw 'Build failed'}
