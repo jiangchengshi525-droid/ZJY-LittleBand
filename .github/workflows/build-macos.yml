@@ -6,7 +6,7 @@ on:
       - 'macos/**'
       - '.github/workflows/build-macos.yml'
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: macos-15-intel
@@ -40,3 +40,21 @@ jobs:
             LittleBand-macOS-v6.32-beta.dmg
             macos_sitbar_check.png
             macos_ensemble_check.png
+      - name: Publish macOS Beta Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag=v6.32-mac-beta
+          title="小小乐队 v6.32 macOS 测试版 (Beta)"
+          assets=(
+            LittleBand-macOS-v6.32-beta.dmg
+            macos_sitbar_check.png
+            macos_ensemble_check.png
+          )
+          if gh release view "$tag" >/dev/null; then
+            gh release edit "$tag" --title "$title" --prerelease
+            gh release upload "$tag" "${assets[@]}" --clobber
+          else
+            gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" --title "$title" --prerelease --notes ""
+          fi

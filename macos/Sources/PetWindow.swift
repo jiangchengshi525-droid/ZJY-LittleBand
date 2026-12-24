@@ -34,7 +34,7 @@ class Canvas:NSView {
     func label(_ text:String,_ x:CGFloat,_ y:CGFloat,_ size:CGFloat = 14,_ bubble:Bool = true) {
         let a = NSAttributedString(string:text,attributes:[.font:NSFont.boldSystemFont(ofSize:size),
             .foregroundColor:ink(bubble ? "#7644BF":colors[id])])
-        let r = CGRect(x:x-a.size().width/2,y:y,size:a.size())
+        let sz = a.size(); let r = CGRect(origin:CGPoint(x:x-sz.width/2,y:y),size:sz)
         if bubble {
             ink("#FFFDFC").setFill()
             NSBezierPath(roundedRect:r.insetBy(dx:-9,dy:-5),xRadius:12,yRadius:12).fill()
