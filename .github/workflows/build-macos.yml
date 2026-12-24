@@ -13,7 +13,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: chmod +x macos/build_macos.sh
-      - run: ./macos/build_macos.sh
+      - name: Build and test macOS Beta
+        run: |
+          set -o pipefail
+          ./macos/build_macos.sh 2>&1 | tee macos_build.log
+      - name: Surface failure log
+        if: failure()
+        run: |
+          if [ -f macos_build.log ]; then
+            tail -n 30 macos_build.log | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+          fi
       - name: Verify Universal executable
         working-directory: macos/build
         run: |
