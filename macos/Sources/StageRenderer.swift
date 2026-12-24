@@ -51,7 +51,7 @@ extension CGContext {
         clip(using:.evenOdd)
     }
     func paint(_ hex:String) { setFillColor(ink(hex).cgColor) }
-    func renderRoleFrame(_ id:Int, sit:Bool, rect:CGRect, elapsed:CGFloat, angle:CGFloat, blink:CGFloat) {
+    func renderRoleFrame(_ id:Int, sit:Bool, rect:CGRect, elapsed:CGFloat, angle:CGFloat, blink:CGFloat, direction:CGFloat = 1) {
         saveGState()
         defer { restoreGState() }
         let box = CGRect(x:0,y:0,width:sit ? 1024 : 1254,height:sit ? 1280 : 1254)
@@ -104,17 +104,18 @@ extension CGContext {
             }
         } else if id == 2 && move > 0 {
             let prefix = sit ? "sitAcc":"acc"
-            let dx = (sit ? 54:72)*move
-            paint("#463138"); addPath(Art.paths[prefix+"Inset"]!); fillPath()
+            let pull = move * (direction >= 0 ? 1.0 : -0.82)
+            let dx = (sit ? 54:72)*pull
+            paint("#BDCCE4"); addPath(Art.paths[prefix+"Inset"]!); fillPath()
             layer {
                 mask(prefix+"BellowsClip",excluding:box); mask(prefix+"RightClip",excluding:box)
                 sprite(key,box)
             }
             layer {
                 mask(prefix+"MovingSide")
-                layer { mask(prefix+"Hinge"); sprite(key,box) }
-                turn(-2.2*move,sit ? 565:672,sit ? 745:1018)
-                for part in ["EndFold","BellowsClip","RightClip"] {
+                if dx > 0 { layer { mask(prefix+"Hinge"); sprite(key,box) } }
+                turn(-2.2*pull,sit ? 565:672,sit ? 745:1018)
+                for part in (dx > 0 ? ["EndFold","BellowsClip","RightClip"] : ["BellowsClip","RightClip"]) {
                     layer {
                         if part == "BellowsClip" {
                             let x:CGFloat = sit ? 518:608

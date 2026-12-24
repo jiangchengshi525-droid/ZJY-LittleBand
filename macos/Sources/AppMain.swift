@@ -65,17 +65,21 @@ import AppKit
                 stage.renderRelayFrame(i,(i+1)%6,CGFloat(frame)/30,seat)
             }
         }
-        for ensemble in [false,true] {
-            let width = 1920, height = ensemble ? 420:800
+        for mode in ["sitbar","ensemble","sleep"] {
+            let width = 1920, height = mode == "sitbar" ? 800 : 420
             let g = CGContext(data:nil,width:width,height:height,bitsPerComponent:8,bytesPerRow:width*4,
                               space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
             g.translateBy(x:0,y:CGFloat(height)); g.scaleBy(x:1,y:-1)
             for i in 0..<6 {
-                let id = ensemble ? defaultOrder[i]:i
+                let id = mode == "sitbar" ? i : defaultOrder[i]
                 let r = CGRect(x:i*320,y:0,width:320,height:400)
-                g.renderRoleFrame(id,sit:true,rect:r,elapsed:0.14,angle:14.5,blink:ensemble ? 0:1)
-                if !ensemble {
-                    g.renderRoleFrame(id,sit:true,rect:r.offsetBy(dx:0,dy:400),elapsed:0.2,angle:-13.5,blink:0)
+                if mode == "sleep" {
+                    g.sprite("sleep\(id)", r)
+                } else {
+                    g.renderRoleFrame(id,sit:true,rect:r,elapsed:0.14,angle:14.5,blink:mode == "sitbar" ? 1:0,direction:1)
+                    if mode == "sitbar" {
+                        g.renderRoleFrame(id,sit:true,rect:r.offsetBy(dx:0,dy:400),elapsed:0.2,angle:-13.5,blink:0,direction:-1)
+                    }
                 }
                 let bytes = g.data!.assumingMemoryBound(to:UInt8.self)
                 var opaque = 0
@@ -85,7 +89,7 @@ import AppKit
                 precondition(opaque > 500)
             }
             let image = NSBitmapImageRep(cgImage:g.makeImage()!)
-            let name = ensemble ? "macos_ensemble_check.png":"macos_sitbar_check.png"
+            let name = "macos_\(mode)_check.png"
             try image.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:name))
         }
     }

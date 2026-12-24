@@ -6,7 +6,7 @@ $files=@(Get-ChildItem '../音乐桌宠六人组/*.png' | Sort-Object Name)
 if($files.Count -ne 6){throw 'Expected six PNGs'}
 $res=for($i=0;$i -lt 6;$i++){"/resource:$($files[$i].FullName),pet$i"}
 for($i=0;$i -lt 6;$i++){
- foreach($pair in @('拎起,lift','坐栏,sitbar','顶趴,peektop','左趴,peekleft','右趴,peekright')){
+ foreach($pair in @('拎起,lift','坐栏,sitbar','打盹,sleep','顶趴,peektop','左趴,peekleft','右趴,peekright')){
   $dir,$tag=$pair.Split(',')
   $path="../$dir/$i.png"
   if(!(Test-Path -LiteralPath $path -PathType Leaf)){throw "角色 $i 缺少停靠插画 $path"}

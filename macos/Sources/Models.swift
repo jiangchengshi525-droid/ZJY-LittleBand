@@ -58,7 +58,7 @@ final class AssetLibrary {
         for i in 0..<6 {
             let file = pets.first { $0.hasPrefix("0\(i+1)-") && $0.hasSuffix(".png") }!
             load("pet\(i)", "音乐桌宠六人组/"+String(file.dropLast(4)))
-            for (key,dir) in ["sitbar":"坐栏","peektop":"顶趴","peekleft":"左趴","peekright":"右趴",
+            for (key,dir) in ["sitbar":"坐栏","sleep":"打盹","peektop":"顶趴","peekleft":"左趴","peekright":"右趴",
                               "lift":"拎起","stand":"站姿","side":"侧走","sideb":"侧走B","walk":"接班","look":"回头"] {
                 load(key+String(i),dir+"/\(i)")
             }
@@ -71,6 +71,6 @@ final class AssetLibrary {
     }
     subscript(_ key:String) -> CGImage { cache[key]! }
     func verifyAllLoaded() -> Bool {
-        cache.count == 282 && cache.values.allSatisfy { $0.width > 0 && $0.height > 0 }
+        cache.count == 288 && cache.values.allSatisfy { $0.width > 0 && $0.height > 0 }
     }
 }

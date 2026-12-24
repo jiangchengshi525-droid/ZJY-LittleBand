@@ -226,7 +226,8 @@ partial class Band {
  int bellowsDir = 1;
  bool frameIsSit;
  BitmapSource[] liftArt = new BitmapSource[6];
- bool LiveSit { get { return dockMode == DockMode.Taskbar && !relaying && !dragging && sitBar[id] != null; } }
+ BitmapSource[] sleepArt = new BitmapSource[6];
+ bool LiveSit { get { return dockMode == DockMode.Taskbar && !relaying && !dragging && !Sleeping && sitBar[id] != null; } }
  double phrase = -5;
 
  void Strum(double t) {
@@ -385,6 +386,7 @@ partial class Band {
 
  double UpdateBlink(double t, bool forceHappyClose) {
   if (t < 0) return 0;
+  if (Sleeping && dockMode == DockMode.Free) return 1.0;
   if (double.IsPositiveInfinity(blinkNext)) blinkNext = t + 3.0 + random.NextDouble() * 2.4;
   if (t >= blinkNext) {
    blinkStart = t;
@@ -619,8 +621,13 @@ partial class Band {
   g.Pop();
  }
 
+ int pId = -1;
+ bool pSit;
+ double pStrum = -1, pAng = 999, pBellows = 999, pSing = -1, pMouth = -1, pBlink = -1;
+
  void Perform(double time, double dt) {
   frameIsSit=LiveSit;
+  if (time >= 0 && Sleeping && dockMode == DockMode.Taskbar && drawn == id && pId == id) return;
   double elapsed=time>=0 ? time-strumAt : 1;
   if(id==0 && elapsed<.85) {
    double a = Ease(elapsed / 0.105);
@@ -630,8 +637,16 @@ partial class Band {
   double f=time-phrase;
   double mouth=time>=0 && f>=0 && f<.40 ? Ease(f/.075)*(1-Ease((f-.16)/.22)) : 0;
   double blink=time>=0 && id!=1 ? UpdateBlink(time,headPat) : 0;
+  double bPos = time >= 0 ? bellowsPos : 0;
+  double eKey = (id == 0 && elapsed < 0.85) ? elapsed : 1.0;
+  double aKey = (id == 0 && elapsed < 0.85) ? angle : 0.0;
+  if (time >= 0 && drawn == id && pId == id && pSit == frameIsSit &&
+      Math.Abs(eKey - pStrum) < 0.0005 && Math.Abs(aKey - pAng) < 0.05 &&
+      Math.Abs(bPos - pBellows) < 0.002 && Math.Abs(singEnv - pSing) < 0.002 &&
+      Math.Abs(mouth - pMouth) < 0.002 && Math.Abs(blink - pBlink) < 0.002) return;
+  pId = id; pSit = frameIsSit; pStrum = eKey; pAng = aKey; pBellows = bPos; pSing = singEnv; pMouth = mouth; pBlink = blink;
   using(var g=live.Open())
-   Leader.RenderRoleFrame(g,id,frameIsSit,elapsed,angle,time>=0?bellowsPos:0,singEnv,mouth,blink);
+   RenderRoleFrame(g,id,frameIsSit,elapsed,angle,bPos,singEnv,mouth,blink);
  }
 
  void CheckSitBarAnim() {
@@ -892,7 +907,8 @@ partial class Band {
   var allRes = asm.GetManifestResourceNames();
   for (int i = 0; i < 6; i++) {
    liftArt[i] = ReadArt("lift" + i, 560);
-   sitBar[i] = ReadArt("sitbar" + i, i == 2 ? 560 : 1024);
+   sitBar[i] = ReadArt("sitbar" + i, i == 2 ? 560 : 768);
+   sleepArt[i] = ReadArt("sleep" + i, 560);
    peekTopArt[i] = ReadArt("peektop" + i, 560);
    peekLeftArt[i] = ReadArt("peekleft" + i, 480);
    peekRightArt[i] = ReadArt("peekright" + i, 480);

@@ -26,9 +26,9 @@ final class SnapPreviewWindow:PetWindow {
 class Canvas:NSView {
     override var isFlipped:Bool { true }
     var id = 0, mode = DockMode.free
-    func drawRole(_ g:CGContext,_ r:CGRect,_ elapsed:CGFloat = 10,_ angle:CGFloat = 0,_ blink:CGFloat = 0) {
+    func drawRole(_ g:CGContext,_ r:CGRect,_ elapsed:CGFloat = 10,_ angle:CGFloat = 0,_ blink:CGFloat = 0,_ direction:CGFloat = 1) {
         if mode == .free || mode == .taskbar {
-            g.renderRoleFrame(id,sit:mode == .taskbar,rect:r,elapsed:elapsed,angle:angle,blink:blink)
+            g.renderRoleFrame(id,sit:mode == .taskbar,rect:r,elapsed:elapsed,angle:angle,blink:blink,direction:direction)
         } else { g.sprite(mode.rawValue.lowercased()+String(id),r) }
     }
     func label(_ text:String,_ x:CGFloat,_ y:CGFloat,_ size:CGFloat = 14,_ bubble:Bool = true) {
@@ -62,11 +62,13 @@ final class PreviewCanvas:Canvas {
 final class PetCanvas:Canvas {
     unowned let app:AppController
     let panel = PetWindow()
-    var padding:CGFloat = 60, beat:CGFloat = -10, pat:CGFloat = -10, eat:CGFloat = -10
+    var padding:CGFloat = 60, beat:CGFloat = -10, pat:CGFloat = -10, eat:CGFloat = -10, lastInteract:CGFloat = 0
     var notes = [CGFloat]()
     var down:CGPoint?, pressed:CGFloat = 0, lifting = false, hover = false
     var angle:CGFloat = 0, velocity:CGFloat = 0, lastX:CGFloat = 0, direction:CGFloat = 1
-    var failed = false
+    var failed = false, rejected = false
+    var sleeping:Bool { !lifting && !hover && app.relay == nil && (app.forceSleep || app.time - lastInteract >= 300) }
+    func wake() { lastInteract = app.time; app.forceSleep = false }
     init(_ controller:AppController) {
         app = controller
         super.init(frame:.zero)
@@ -76,6 +78,7 @@ final class PetCanvas:Canvas {
     required init?(coder:NSCoder) { fatalError() }
     override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
     override func mouseDown(with event:NSEvent) {
+        wake()
         if app.relay != nil { return }
         if event.clickCount == 2 { app.next(); return }
         down = NSEvent.mouseLocation; pressed = app.time; lastX = down!.x
@@ -85,44 +88,49 @@ final class PetCanvas:Canvas {
         guard let start = down else { return }
         let p = NSEvent.mouseLocation
         guard lifting || app.time-pressed >= 0.22 || hypot(p.x-start.x,p.y-start.y)>5 else { return }
-        lifting = true
+        lifting = true; wake()
         let s = app.settings.side
+        let lw = s * 707 / 1254 * 1024 / 495
+        let lh = lw * 1.25
         velocity += (p.x-lastX)*1.6-(65*angle+8*velocity)*dt
         angle = min(28,max(-28,angle+velocity*dt)); lastX = p.x
-        padding = s
-        panel.place(CGRect(x:p.x-s/2,y:p.y-0.87*s,width:s,height:s),padding:s)
+        padding = max(s, lh * 0.5)
+        panel.place(CGRect(x:p.x-lw/2,y:p.y-0.87*lh,width:lw,height:lh),padding:padding)
         app.preview.show(predictSnap(p,app.area(p),s),id)
     }
     override func mouseUp(with event:NSEvent) {
         guard down != nil else { return }
-        updateDrag(0); down = nil
+        down = nil
         if lifting {
             lifting = false; angle = 0; velocity = 0
             app.preview.orderOut(nil)
             let p = NSEvent.mouseLocation
             let landing = predictSnap(p,app.area(p),app.settings.side)
             app.drop(self,p,landing.mode)
-        } else { pat = app.time; app.synth.play(id) }
+        } else { wake(); pat = app.time; app.synth.play(id) }
     }
     override func rightMouseDown(with event:NSEvent) { app.choose() }
     override func scrollWheel(with event:NSEvent) {
         if event.scrollingDeltaY != 0 { app.resize(event.scrollingDeltaY > 0 ? 5 : -5) }
     }
     override func draggingEntered(_ sender:NSDraggingInfo) -> NSDragOperation {
-        hover = true; needsDisplay = true
+        wake(); hover = true; needsDisplay = true
         return sender.draggingSourceOperationMask.contains(.move) ? .move:.generic
     }
     override func draggingExited(_ sender:NSDraggingInfo?) { hover = false }
     override func performDragOperation(_ sender:NSDraggingInfo) -> Bool {
-        hover = false
+        hover = false; wake()
         let items = sender.draggingPasteboard.pasteboardItems ?? []
         let urls = items.compactMap { $0.string(forType:.fileURL).flatMap { URL(string:$0) } }
-        guard urls.count == items.count, canTrashBatch(urls) else { return false }
-        eat = app.time; failed = false
+        guard urls.count == items.count, canTrashBatch(urls) else {
+            eat = app.time; failed = true; rejected = true; needsDisplay = true
+            return false
+        }
+        eat = app.time; failed = false; rejected = false
         do {
             for url in urls { try FileManager.default.trashItem(at:url,resultingItemURL:nil) }
             app.synth.playEat(); return true
-        } catch { failed = true; return false }
+        } catch { failed = true; rejected = false; return false }
     }
     override func draw(_ dirtyRect:NSRect) {
         let g = NSGraphicsContext.current!.cgContext
@@ -142,6 +150,30 @@ final class PetCanvas:Canvas {
                 width:app.settings.side,height:app.settings.side),pan:push-pull); return
         }
         let e = t-eat, happy = t-pat, age = t-beat
+        let top = mode == .peekTop ? r.maxY+8:r.minY-24
+        if sleeping && (mode == .taskbar || mode == .free) {
+            let slow = sin(t*1.25 + CGFloat(id)*0.9)
+            let pivot = mode == .taskbar ? r.minY+r.height*845/1280:r.midY
+            g.layer {
+                g.turn((mode == .free ? 4.0 : 1.8) + 1.4*sin(t*0.85 + CGFloat(id)), r.midX, pivot)
+                g.translateBy(x:0,y:pivot); g.scaleBy(x:1-0.01*slow,y:1+0.014*slow); g.translateBy(x:0,y:-pivot)
+                if mode == .taskbar { g.sprite("sleep\(id)", r) }
+                else { drawRole(g, r, 10, 0, 1.0, 1) }
+            }
+            for k in 0..<3 {
+                let p = (t*0.42 + CGFloat(k)/3.0 + CGFloat(id)*0.17).truncatingRemainder(dividingBy:1.0)
+                let alpha = sin(p * CGFloat.pi)
+                let zx = r.midX + r.width*0.18 + sin(p*5 + CGFloat(k))*8 + p*18
+                let zy = r.minY + r.height*0.08 - p*44
+                let sz:CGFloat = [13, 17, 21][k] * (0.85 + 0.25*p)
+                let attrs:[NSAttributedString.Key:Any] = [
+                    .font: NSFont.boldSystemFont(ofSize:sz),
+                    .foregroundColor: ink("#8B69C8").withAlphaComponent(alpha * 0.85)
+                ]
+                NSAttributedString(string: k == 1 ? "Z" : "z", attributes:attrs).draw(at:CGPoint(x:zx,y:zy))
+            }
+            return
+        }
         let blink = max(1-smooth((happy-0.48)/0.2),1-abs((t+CGFloat(id)).truncatingRemainder(dividingBy:4)-0.13)/0.13)
         let chew = e < 1.25 && e > 0.35 ? abs(sin((e-0.35)*CGFloat.pi/0.3)):0
         let jump = t-app.cheer < 0.6 ? 22*abs(sin((t-app.cheer)*CGFloat.pi/0.3)):0
@@ -152,9 +184,8 @@ final class PetCanvas:Canvas {
             g.turn(max(-3,min(3,tilt)),r.midX,pivot)
             g.translateBy(x:0,y:pivot); g.scaleBy(x:1,y:1+0.009*sin(t*3)-0.05*chew); g.translateBy(x:0,y:-pivot)
             let swing = direction*(-13.5+28*smooth(age/0.105))*(1-smooth((age-0.42)/0.4))
-            drawRole(g,r,hover ? 0.15:age,swing,blink)
+            drawRole(g,r,hover ? 0.15:age,swing,blink,direction)
         }
-        let top = mode == .peekTop ? r.maxY+8:r.minY-24
         if hover { label("张嘴接住～ 松手进废纸篓",r.midX,top) }
         if happy < 0.75 { label("♥",r.midX,top-32*happy,24,false) }
         for n in notes {
@@ -162,7 +193,7 @@ final class PetCanvas:Canvas {
             label(Int(n*10)%2 == 0 ? "♪":"♫",r.midX+sin(n*13)*40,r.midY-100*u,24,false)
         }
         if e < 1.75 {
-            label(failed ? "部分项目未能移入，请检查废纸篓":"咔嚓吃掉啦～已放进废纸篓",r.midX,top)
+            label(rejected ? "这个吃不动呀…" : (failed ? "部分项目未能移入，请检查废纸篓":"咔嚓吃掉啦～已放进废纸篓"),r.midX,top)
             if failed { return }
             let u = smooth(e/0.4)
             if u < 1 { label("📄",r.midX+65*(1-u),r.minY+r.height*0.36*u,30-22*u,false) }

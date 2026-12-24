@@ -34,27 +34,30 @@ jobs:
           grep -q x86_64 <<< "$info"
       - uses: actions/upload-artifact@v4
         with:
-          name: LittleBand-macOS-v6.32-beta
+          name: LittleBand-macOS-v6.33-beta
           if-no-files-found: error
           path: |
-            LittleBand-macOS-v6.32-beta.dmg
+            LittleBand-macOS-v6.33-beta.dmg
             macos_sitbar_check.png
             macos_ensemble_check.png
+            macos_sleep_check.png
       - name: Publish macOS Beta Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          tag=v6.32-mac-beta
-          title="小小乐队 v6.32 macOS 测试版 (Beta)"
+          tag=v6.33-mac-beta
+          title="小小乐队 v6.33 macOS 测试版 (Beta)"
+          notes="原生 Swift (AppKit + SwiftUI) macOS 13+ 通用测试版（同时支持 Apple Silicon M1–M4 与 Intel Mac）。本次修复拎起比例、6人合奏齐动、亮手风琴双向拉合与松手防闪，新增 6 人手绘打瞌睡与原生开机自启。拖入「应用程序」后如提示未签名，请先确认来源可信再在终端运行 xattr -cr /Applications/LittleBand.app；全局敲键演奏需在「系统设置 → 隐私与安全性 → 输入监控」授权。"
           assets=(
-            LittleBand-macOS-v6.32-beta.dmg
+            LittleBand-macOS-v6.33-beta.dmg
             macos_sitbar_check.png
             macos_ensemble_check.png
+            macos_sleep_check.png
           )
           if gh release view "$tag" >/dev/null; then
-            gh release edit "$tag" --title "$title" --prerelease
+            gh release edit "$tag" --title "$title" --notes "$notes" --prerelease
             gh release upload "$tag" "${assets[@]}" --clobber
           else
-            gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" --title "$title" --prerelease --notes ""
+            gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" --title "$title" --prerelease --notes "$notes"
           fi

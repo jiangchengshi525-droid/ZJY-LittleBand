@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import CoreGraphics
+import ServiceManagement
 
 @MainActor final class AppController:NSObject, NSApplicationDelegate, ObservableObject {
     @Published var settings = BandSettings.load() {
@@ -9,6 +10,8 @@ import CoreGraphics
     @Published var paused = false
     @Published var pass = false
     @Published var permission = false
+    @Published var autostart = (SMAppService.mainApp.status == .enabled)
+    @Published var forceSleep = false
     let synth = SoundSynth(), preview = SnapPreviewWindow()
     var pets = [PetCanvas]()
     var relay:(target:Int,start:CGFloat)?
@@ -55,8 +58,20 @@ import CoreGraphics
     }
     @objc private func toggle() {
         permission = CGPreflightListenEventAccess()
+        autostart = (SMAppService.mainApp.status == .enabled)
         if pop.isShown { pop.performClose(nil) }
         else if let button = status.button { pop.show(relativeTo:button.bounds,of:button,preferredEdge:.minY) }
+    }
+    func toggleAutostart(_ on:Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+        } catch { }
+        autostart = (SMAppService.mainApp.status == .enabled)
+    }
+    func toggleSleep() {
+        forceSleep.toggle()
+        if !forceSleep { for pet in pets { pet.lastInteract = time } }
     }
     func choose() {
         if chooser == nil {
@@ -120,10 +135,20 @@ import CoreGraphics
     }
     private func pulse() {
         guard !paused, relay == nil else { return }
-        let pet = pets[turn%settings.ensembleCount]
-        guard time-pet.beat > 0.075 else { return }
-        turn += 1; pet.beat = time; pet.direction *= -1
-        pet.notes.append(time); synth.play(pet.id)
+        let count = settings.ensembleCount
+        let solo = pets[turn % count]
+        guard time - solo.beat > 0.045 else { return }
+        forceSleep = false
+        for pet in pets.prefix(count) {
+            if time - pet.beat > 0.045 {
+                pet.beat = time
+                pet.direction *= -1
+                pet.lastInteract = time
+            }
+        }
+        turn += 1
+        solo.notes.append(time)
+        synth.play(solo.id)
     }
     @objc private func tick(_ timer:Timer) {
         let now = ProcessInfo.processInfo.systemUptime

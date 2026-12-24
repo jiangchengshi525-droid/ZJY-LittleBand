@@ -6,6 +6,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Input;
 using System.IO;
 using System.Reflection;
+using Microsoft.Win32;
 
 partial class Band {
  static readonly string[] tones = { "#FFE6E3", "#FFF1CB", "#DFF0FF", "#FFE3EF", "#F6EADB", "#E5E6FA" };
@@ -94,7 +95,7 @@ partial class Band {
   var cards = new WrapPanel { Width = 342 };
   for (int slot = 0; slot < 6; slot++) {
    int pos = slot, r = order[slot];
-   bool selected = editingOrder ? swapSlot == pos : OnStage(r)!=null;
+   bool selected = editingOrder ? swapSlot == pos : IsOnStage(r);
    int size = editingOrder ? 62 : 78;
    var content = new StackPanel();
    var pic = new Image { Source = Thumb(r), Width = size, Height = size, RenderTransformOrigin = new Point(0.5, 0.8) };
@@ -189,6 +190,7 @@ partial class Band {
 
  void Touch(Point p, bool clicked) {
   if (frozen || relaying) return;
+  Wake(false);
   double u = (p.X - (Canvas.GetLeft(art) + dockSlide.X)) / art.Width, v = (p.Y - (Canvas.GetTop(art) + dockSlide.Y)) / art.Height;
   // Hair/head top is roughly v in [0, 0.44]. Clicking lower body triggers motion/sound WITHOUT notes.
   headPat = !clicked || IsPeek || v < 0.44;
@@ -393,7 +395,7 @@ partial class Band {
   faces.Margin = new Thickness(0,10,0,8);
   for (int slot = 0; slot < 6; slot++) {
    int r = order[slot];
-   bool active = OnStage(r)!=null;
+   bool active = IsOnStage(r);
    var face = TrayButton(names[r],42,56,AfterTrayClose(() => Switch(r)),tones[r],"#44354F",tones[r]);
    face.Margin = new Thickness(slot == 0 ? 0 : 4,0,0,0);
    face.BorderThickness = new Thickness(2);
@@ -440,6 +442,8 @@ partial class Band {
   }));
   stack.Children.Add(TraySwitch("⏸  暂停互动",frozen,Pause));
   stack.Children.Add(TraySwitch("👻  鼠标穿透（点此恢复）",through,ToggleThrough));
+  stack.Children.Add(TraySwitch("💤  打个瞌睡",forceSleep,ToggleSleep));
+  stack.Children.Add(TraySwitch("🚀  开机自启",IsAutoStart(),ToggleAutoStart));
   stack.Children.Add(TrayDivider());
   stack.Children.Add(TrayRow(6,
    TrayButton("🗑 打开回收站",134,34,AfterTrayClose(() => System.Diagnostics.Process.Start("shell:RecycleBinFolder"))),
@@ -492,5 +496,34 @@ partial class Band {
   w.Show();
   SetForegroundWindow(new System.Windows.Interop.WindowInteropHelper(w).Handle);
   w.Activate();
+ }
+
+ const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+ const string RunValueName = "LittleBand6";
+
+ static string AutoStartCommand() {
+  return "\"" + Assembly.GetExecutingAssembly().Location + "\"";
+ }
+
+ static bool IsAutoStart() {
+  try {
+   using (var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false)) {
+    if (key == null) return false;
+    var val = key.GetValue(RunValueName) as string;
+    return !string.IsNullOrEmpty(val) &&
+     string.Equals(val.Trim(), AutoStartCommand(), StringComparison.OrdinalIgnoreCase);
+   }
+  } catch { return false; }
+ }
+
+ void ToggleAutoStart() {
+  try {
+   using (var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, true)) {
+    if (key == null) return;
+    if (IsAutoStart()) key.DeleteValue(RunValueName, false);
+    else key.SetValue(RunValueName, AutoStartCommand(), RegistryValueKind.String);
+   }
+  } catch { }
+  if (trayMenu != null) RefreshTrayMenu();
  }
 }

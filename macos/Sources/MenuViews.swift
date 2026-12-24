@@ -46,8 +46,14 @@ private struct Controls:View {
             HStack {
                 Toggle("声音",isOn:$app.settings.sound)
                 Toggle("暂停",isOn:$app.paused)
-                Toggle("鼠标穿透",isOn:$app.pass)
+                Toggle("穿透",isOn:$app.pass)
             }.toggleStyle(.switch).controlSize(.small)
+            HStack {
+                Toggle("开机自启",isOn:Binding(get:{ app.autostart },set:{ app.toggleAutostart($0) }))
+                    .toggleStyle(.switch).controlSize(.small)
+                Spacer()
+                Button(app.forceSleep ? "☀ 叫醒大家" : "💤 打个瞌睡") { app.toggleSleep() }.selected(app.forceSleep)
+            }
         }
     }
 }

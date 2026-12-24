@@ -31,7 +31,7 @@ partial class Band{
   } else if(group && now>nextHit) {Hit(true);nextHit=now+108;}
   if(now>12100) {
    File.AppendAllText(report,"ensemble6 intervals "+Stats(gaps)+" work "+Stats(costs));
-   CloseMates(); Close();
+   Close();
   }
  }
 }
