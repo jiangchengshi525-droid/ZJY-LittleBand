@@ -3,7 +3,11 @@
 
 <p align="center">
   <a href="https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/download/v6.32/-.v6.32.zip">
-    <img alt="下载 Windows 安装包 v6.32" src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_%E7%9B%B4%E6%8E%A5%E4%B8%8B%E8%BD%BD_Windows_%E5%AE%89%E8%A3%85%E5%8C%85_(v6.32)-22A06B?style=for-the-badge&logo=windows&logoColor=white">
+    <img alt="下载 Windows 安装包 v6.32" src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_%E4%B8%8B%E8%BD%BD_Windows_%E5%AE%89%E8%A3%85%E5%8C%85_(v6.32)-22A06B?style=for-the-badge&logo=windows&logoColor=white">
+  </a>
+  &nbsp;
+  <a href="https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/download/v6.32-mac-beta/LittleBand-macOS-v6.32-beta.dmg">
+    <img alt="下载 macOS 测试版 Beta DMG" src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_%E4%B8%8B%E8%BD%BD_macOS_%E6%B5%8B%E8%AF%95%E7%89%88_(Beta_DMG)-7644BF?style=for-the-badge&logo=apple&logoColor=white">
   </a>
 </p>
 
@@ -34,7 +38,11 @@
 > [!TIP]
 > **Windows 安全提示说明**：首次运行若弹出「Windows 已保护你的电脑」（个人开源程序未购买商业数字签名），点击 **「更多信息」→「仍要运行」** 即可。本程序纯离线运行、不联网、不记录按键内容。
 
-**macOS 测试版（Beta）** · macOS 13+（Apple Silicon 与 Intel），通过 [GitHub Actions](https://github.com/jiangchengshi525-droid/ZJY-LittleBand/actions/workflows/build-macos.yml) 构建、自测并下载 DMG。拖入「应用程序」后，如首次打开提示未签名，请先确认来源可信，再运行 `xattr -cr /Applications/LittleBand.app`。全局敲键演奏需在「系统设置 → 隐私与安全性 → 输入监控」中授权。
+> [!NOTE]
+> **macOS 测试版（Beta · 支持 macOS 13+，Apple Silicon M1–M4 与 Intel 通用）：**
+> 1. 点击 **[LittleBand-macOS-v6.32-beta.dmg（约 129.5 MB）](https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/download/v6.32-mac-beta/LittleBand-macOS-v6.32-beta.dmg)** 直接下载（或进入 [v6.32-mac-beta 发布页](https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/tag/v6.32-mac-beta)）；
+> 2. 双击挂载 `.dmg`，将 **`LittleBand.app`** 拖入「应用程序（Applications）」文件夹；
+> 3. 首次打开如提示「无法验证开发者 / 已损坏」（个人开源未购买商业签名），在终端执行 `xattr -cr /Applications/LittleBand.app` 后即可打开；全局敲键盘演奏需在「系统设置 → 隐私与安全性 → 输入监控」中授权。
 
 ---
 
