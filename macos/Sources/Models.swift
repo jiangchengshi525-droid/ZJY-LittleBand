@@ -90,7 +90,11 @@ final class AssetLibrary {
             guard let provider = CGDataProvider(url:url as CFURL),
                   let image = CGImage(pngDataProviderSource:provider,decode:nil,
                                       shouldInterpolate:true,intent:.defaultIntent)
-            else { fatalError("Invalid PNG: "+path) }
+            else {
+                fputs("ASSET_ERR: Invalid PNG \(path)\n",stderr)
+                fflush(stderr)
+                exit(1)
+            }
             cache[key] = image
         }
         load("acc_xmas","配饰/hat_xmas")
@@ -111,7 +115,14 @@ final class AssetLibrary {
             }
         }
     }
-    subscript(_ key:String) -> CGImage { cache[key]! }
+    subscript(_ key:String) -> CGImage {
+        guard let image = cache[key] else {
+            fputs("ASSET_ERR: Missing cached key \(key)\n",stderr)
+            fflush(stderr)
+            exit(1)
+        }
+        return image
+    }
     func verifyAllLoaded() -> Bool {
         cache.count == 297 && cache.values.allSatisfy { $0.width > 0 && $0.height > 0 }
     }
