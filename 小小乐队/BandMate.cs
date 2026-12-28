@@ -9,6 +9,8 @@ using System.Windows.Media.Imaging;
 
 partial class Band {
  sealed class Seat {
+  public Emote activeEmote;
+  public double emoteUntil;
   public readonly IdleMotion idle = new IdleMotion();
   public int id;
   public double cx, phase;
@@ -30,7 +32,7 @@ partial class Band {
  bool draggingEnsemble;
  double dragEnsembleStartLeft, dragEnsembleStartScreenX;
 
- bool IsMenuOpen { get { return chooser != null || trayMenu != null; } }
+ bool IsMenuOpen { get { return chooser != null || trayMenu != null || (reminderDialog != null && reminderDialog.IsActive); } }
 
  static FormattedText[] zGlyphCache;
  static FormattedText heartGlyph, starGlyph;
@@ -98,6 +100,7 @@ partial class Band {
  }
 
  void SetEnsemble(int count, bool save = true) {
+  AbortWalk();
   if (wide) return;
   int next = NormalizeCount(count);
   bool wasMulti = ensembleCount > 1;
@@ -207,6 +210,7 @@ partial class Band {
   s.dir = u < 0.5 ? -1 : 1;
   s.touched = clock.Elapsed.TotalSeconds;
   lastActiveTime = s.touched;
+  if (s.headPat) RecordPat(s, s.touched);
   if (clicked && !s.headPat) {
    StrikeSeat(s, s.touched);
    if (sound) PlayRole(s.id);
@@ -317,7 +321,7 @@ partial class Band {
    twinkle.Opacity = 0; twinkle.Visibility = Visibility.Collapsed;
   }
   cursorNear = anyNear;
-  affection.Opacity = 0;
+  patGlyph.Opacity = 0;
 
   using (var g = ensembleLive.Open()) {
    g.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, Width, Height));
@@ -342,7 +346,7 @@ partial class Band {
      s.beat += dt * (11 + s.heat * 18);
      double amp = Math.Exp(-4.6 * (t - s.last));
      double tTilt = amp * Math.Sin((t - s.last) * 18) * 1.5 + s.heat * 0.75 * Math.Sin(s.beat);
-     double tAlt = 1.5 * Math.Sin(t * 2.1 + s.phase) + amp * 5.2 + s.heat * 1.4 * Math.Cos(s.beat);
+     double tAlt = 1.5 * Math.Sin(BreathTime(t) * 2.1 + s.phase) + amp * 5.2 + s.heat * 1.4 * Math.Cos(s.beat);
      s.tilt += (tTilt - s.tilt) * (1 - Math.Exp(-dt * 20));
      s.altitude += (tAlt - s.altitude) * (1 - Math.Exp(-dt * 18));
      double tBounce = amp * 0.9 + s.heat * 0.25 * Math.Abs(Math.Sin(s.beat * 0.5));
@@ -352,12 +356,16 @@ partial class Band {
     s.pat = fTouch < 0.82 ? Math.Sin(fTouch * Math.PI / 0.82) * Math.Sin(fTouch * 14) : 0;
 
     if (sleepingNow && sleepArt[s.id] != null) {
-     double sbr = Math.Sin(t * 1.25 + s.phase);
+     double sbr = Math.Sin(BreathTime(t) * 1.25 + s.phase);
      double nod = Math.Sin(t * 0.85 + s.phase);
      g.PushTransform(new TranslateTransform(s.cx, SeatY));
      g.PushTransform(new RotateTransform(1.8 + 1.4 * nod));
      g.PushTransform(new ScaleTransform(1.0 - 0.014 * sbr, 1.0 + 0.018 * sbr));
-     g.DrawImage(sleepArt[s.id], new Rect(-w / 2, -h * 845.0 / 1280.0, w, h));
+     g.PushTransform(new TranslateTransform(-w / 2, -h * 845.0 / 1280));
+     g.PushTransform(new ScaleTransform(w / 1024, w / 1024));
+     g.DrawImage(sleepArt[s.id], sitAccRect);
+     DrawAccessory(g, s.id, false, true, true);
+     g.Pop(); g.Pop();
      g.Pop(); g.Pop(); g.Pop();
 
      double hx = s.cx + w * 0.14, hy = SeatY - h * 0.44;
@@ -383,12 +391,14 @@ partial class Band {
     double pf = t - s.phrase;
     double mouth = pf >= 0 && pf < 0.40 ? Ease(pf / 0.075) * (1 - Ease((pf - 0.16) / 0.22)) : 0;
     double blink = UpdateSeatBlink(s, t);
-    double br = Math.Sin(t * 2.10 + s.phase);
-    double rot = s.x * 3.2 + s.tilt + s.pat * s.dir * (s.headPat ? 5.2 : 3.2);
+    double br = Math.Sin(BreathTime(t) * 2.10 + s.phase);
+    double gain = s == teaseSeat ? teaseBoost : 1;
+    double rot = gain * s.x * 3.2 + s.tilt + s.pat * s.dir * (s.headPat ? 5.2 : 3.2);
     double sx = 1.0 - 0.010 * br + s.bounceScale * 0.022;
     double sy = 1.0 + 0.012 * br - s.bounceScale * 0.018;
-    double dxSway = s.x * side * 0.024;
+    double dxSway = gain * s.x * side * 0.024;
     double dyLift = -side * 0.0045 * Math.Max(0, s.altitude);
+    CompanionPose(s, t, ref rot, ref dxSway, ref dyLift);
     rot += s.idle.lean;
     sy += s.idle.stretch;
     blink = Math.Max(blink, s.idle.lids);
@@ -403,7 +413,7 @@ partial class Band {
     } else if (interaction >= 0 && interaction < 1.8 && (i == pairSeat || i == pairSeat + 1)) {
      rot += (i == pairSeat ? 5 : -5) * Math.Sin(Math.PI * interaction / 1.8);
     }
-    bool isFoodTarget = (foodSeat == s);
+    bool isFoodTarget = snackActive || foodSeat == s;
     if (fileHover && isFoodTarget) {
      double hop = Math.Abs(Math.Sin(t * 8));
      rot += 3 * Math.Sin(t * 8);
@@ -421,7 +431,7 @@ partial class Band {
     g.PushTransform(new ScaleTransform(sx, sy));
     g.PushTransform(new TranslateTransform(-w / 2, -h * 845.0 / 1280.0));
     g.PushTransform(new ScaleTransform(w / N, h / (N * 1.25)));
-    RenderRoleFrame(g, s.id, true, elapsed, s.angle, s.bellowsPos, s.singEnv, mouth, blink, alt, s.idle.swing, t);
+    RenderRoleFrame(g, s.id, true, elapsed, s.angle, s.bellowsPos, s.singEnv, mouth, blink, alt, s.idle.swing, t, Expression(s,t));
     g.Pop(); g.Pop(); g.Pop(); g.Pop(); g.Pop();
 
     if (fTouch >= 0 && fTouch < 0.85) {
@@ -458,7 +468,7 @@ partial class Band {
   facingMode = FacingMode.Right;
   Save();
   string[] lines = File.ReadAllLines(prefs);
-  if (lines.Length != 11 || lines[8] != "2" || ReadFacing(lines) != FacingMode.Right)
+  if (lines.Length != 16 || lines[8] != "2" || ReadFacing(lines) != FacingMode.Right)
    throw new Exception("Facing save");
   Array.Resize(ref lines, 8);
   File.WriteAllLines(prefs, lines);
@@ -467,10 +477,10 @@ partial class Band {
   Save();
   if (Math.Abs(LegSwing(.5) - 1) > .001 || HabitBlink(.1) < .99) throw new Exception("Idle");
   var probe = new IdleMotion { nextLeg = 500, nextHabit = 500 };
-  UpdateIdle(probe, null, lastInteract + 242.6, false);
+  UpdateIdle(probe, null, lastInteract + EffectiveSleepSeconds - 60 + 2.6, false);
   if (Math.Abs(probe.lids - .72) > .001 || Math.Abs(probe.lean - 8.5) > .001 || !idleAnimating)
    throw new Exception("Drowsy drop");
-  UpdateIdle(probe, null, lastInteract + 242.82, false);
+  UpdateIdle(probe, null, lastInteract + EffectiveSleepSeconds - 60 + 2.82, false);
   if (probe.lids > .001 || Math.Abs(probe.lean + 2) > .001) throw new Exception("Drowsy snap");
   idleAnimating = false;
   EnsureEnsembleGlyphs();
@@ -514,7 +524,7 @@ partial class Band {
    lastX = cx;
   }
   string[] lines = File.ReadAllLines(prefs);
-  if (lines.Length != 11 || ReadCount(lines) != 6) throw new Exception("Group save");
+  if (lines.Length != 16 || ReadCount(lines) != 6) throw new Exception("Group save");
   Array.Resize(ref lines, 7);
   File.WriteAllLines(prefs, lines);
   if (ReadCount(File.ReadAllLines(prefs)) != 1) throw new Exception("Legacy settings");

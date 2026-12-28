@@ -40,5 +40,8 @@ for($i=0;$i -lt 6;$i++){
   $res+="/resource:$($wframes[$k].FullName),wvid${i}_$($k.ToString('00'))"
  }
 }
-& "$fx\csc.exe" /nologo /langversion:5 /win32icon:band.ico /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$OutputName" /r:"$fx\WPF\WindowsBase.dll" /r:"$fx\WPF\PresentationCore.dll" /r:"$fx\WPF\PresentationFramework.dll" /r:System.Xaml.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll @res Band.cs BandMate.cs Extras.cs Stage.cs Timing.cs Features.cs
+$res+="/resource:../配饰/hat_xmas.png,acc_xmas"
+$res+="/resource:../配饰/scarf_cny.png,acc_cny"
+$res+="/resource:../配饰/hat_party.png,acc_party"
+& "$fx\csc.exe" /nologo /langversion:5 /win32icon:band.ico /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$OutputName" /r:"$fx\WPF\WindowsBase.dll" /r:"$fx\WPF\PresentationCore.dll" /r:"$fx\WPF\PresentationFramework.dll" /r:System.Xaml.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll @res Band.cs BandMate.cs Extras.cs Stage.cs Timing.cs Features.cs Companion.cs Tools.cs
 if($LASTEXITCODE){throw 'Build failed'}

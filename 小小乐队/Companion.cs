@@ -1,0 +1,759 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+
+partial class Band {
+ readonly Border companionBubble = new Border {
+  CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(1),
+  Padding = new Thickness(12, 5, 12, 6), IsHitTestVisible = false, Visibility = Visibility.Collapsed
+ };
+ readonly Border flashOverlay = new Border { Background = Brushes.White, Opacity = 0 };
+ readonly TextBlock dizzyGlyph = Label("💫", 20, "#8556BF");
+ readonly TextBlock peaceGlyph = Label("✌", 19, "#B17735");
+ readonly RotateTransform orbit = new RotateTransform();
+ double bubbleUntil, peaceUntil, nextTimeCheck, nextStatusCheck;
+ void InitCompanion() {
+  foreach (UIElement item in new UIElement[] { flashOverlay, dizzyGlyph, peaceGlyph }) {
+   item.IsHitTestVisible = false;
+   Panel.SetZIndex(item, 89);
+   root.Children.Add(item);
+  }
+  dizzyGlyph.Visibility = peaceGlyph.Visibility = Visibility.Collapsed;
+  dizzyGlyph.RenderTransformOrigin = new Point(.5, .5);
+  dizzyGlyph.RenderTransform = orbit;
+  Panel.SetZIndex(companionBubble, 92);
+  root.Children.Add(companionBubble);
+  companionBubble.MouseLeftButtonDown += delegate(object sender, System.Windows.Input.MouseButtonEventArgs e) {
+   e.Handled = true;
+   DismissAlert();
+  };
+ }
+ void DismissAlert() {
+  if (!companionBubble.IsHitTestVisible) return;
+  HideBubble();
+  ShowNextAlert();
+  RefreshTrayMenu();
+ }
+ void HideBubble() {
+  companionBubble.Visibility = Visibility.Collapsed;
+  companionBubble.IsHitTestVisible = false;
+  bubbleUntil = 0;
+ }
+ void ShowBubble(string text, double seconds = 4.0, string bgHex = "#FFFDFC",
+                 string borderHex = "#DFD3EE", string fgHex = "#44354F", bool persistent = false) {
+  if (companionBubble.IsHitTestVisible && !persistent) return;
+  var label = Label(text, 14, fgHex);
+  label.TextWrapping = TextWrapping.Wrap;
+  label.TextAlignment = TextAlignment.Center;
+  companionBubble.Child = label;
+  companionBubble.Background = Ink(bgHex);
+  companionBubble.BorderBrush = Ink(borderHex);
+  companionBubble.IsHitTestVisible = persistent;
+  companionBubble.Visibility = Visibility.Visible;
+  bubbleUntil = persistent ? double.PositiveInfinity : pomoClock.Elapsed.TotalSeconds + seconds;
+  PlaceBubble();
+  if (persistent) RefreshTrayMenu();
+ }
+ void PlaceBubble() {
+  Rect work = DockWork();
+  double left = Math.Max(0, work.Left - Left), right = Math.Min(Width, work.Right - Left);
+  double top = Math.Max(0, work.Top - Top), bottom = Math.Min(Height, work.Bottom - Top);
+  double availW = right - left;
+  companionBubble.MaxWidth = Math.Max(80, availW);
+  companionBubble.Measure(new Size(companionBubble.MaxWidth, double.PositiveInfinity));
+  Size size = companionBubble.DesiredSize;
+  bool badge = pomoBadge.Visibility == Visibility.Visible;
+  double head = dockMode == DockMode.Taskbar || ensembleCount > 1 ?
+   SeatY - DockWidth(DockMode.Taskbar) * 845 / 1024 : side * .86;
+  double limit = head - 6;
+  if (badge) {
+   pomoBadge.Measure(new Size(pomoBadge.MaxWidth, double.PositiveInfinity));
+   double h = pomoBadge.DesiredSize.Height;
+   // At the top edge, move the countdown down just enough to keep the gap.
+   double y = ClampRange(limit - h, top + size.Height + 4, bottom - h);
+   Canvas.SetTop(pomoBadge, y);
+   limit = y - 4;
+  }
+  Canvas.SetLeft(companionBubble, ClampRange((Width - size.Width) / 2, left, right - size.Width));
+  Canvas.SetTop(companionBubble, ClampRange(limit - size.Height, top, bottom - size.Height));
+ }
+ void CompanionGuard(double now) {
+  if (!frozen && !dndHidden && !wide && !forceSleep) {
+   if (now >= nextTimeCheck) {
+    nextTimeCheck = now + 30;
+    DateTime local = DateTime.Now;
+    RefreshAccessory(local);
+    CheckTimeAwareness(local);
+   }
+   if (now >= nextStatusCheck) {
+    nextStatusCheck = now + 15;
+    PollStatus();
+   }
+   if (now >= bubbleUntil && notices.Count > 0) ShowStatus(notices.Dequeue());
+  }
+  if (companionBubble.Visibility == Visibility.Visible) {
+   if (now >= bubbleUntil) HideBubble();
+   else if (pomoBadge.Visibility != Visibility.Visible) PlaceBubble();
+  }
+ }
+
+ static readonly int[] birthdays = { 725, 305, 1130, 919, 424, 602 };
+ static int BirthdayRoleOn(DateTime dt) { return Array.IndexOf(birthdays, dt.Month * 100 + dt.Day); }
+ static bool IsLateNight(DateTime dt) { return dt.Hour < 5; }
+ static double SleepSecondsAt(DateTime dt) { return IsLateNight(dt) ? 150.0 : 300.0; }
+ double EffectiveSleepSeconds { get { return SleepSecondsAt(DateTime.Now); } }
+ [Flags] enum WindowTime { None = 0, Morning = 1, Lunch = 2, Dinner = 4, Friday = 8, Night = 16 }
+ static WindowTime TimeWindows(DateTime dt) {
+  int m = dt.Hour * 60 + dt.Minute;
+  if (IsLateNight(dt)) return WindowTime.Night;
+  if (m >= 360 && m < 630) return WindowTime.Morning;
+  if (m >= 715 && m < 750) return WindowTime.Lunch;
+  WindowTime result = m >= 1080 && m < 1125 ? WindowTime.Dinner : WindowTime.None;
+  if (dt.DayOfWeek == DayOfWeek.Friday && m >= 1050 && m < 1140) result |= WindowTime.Friday;
+  return result;
+ }
+ string lastGreetDate, lastLunchDate, lastDinnerDate, lastFridayDate, lastBirthdayDate, lastNightDate;
+ void CelebrateDay(bool birthday) {
+  Wake();
+  Gesture(GestureKind.Jump);
+  double t = clock.Elapsed.TotalSeconds;
+  for (int i = 0; i < 4; i++) FeatureNote(t, (i - 1.5) * .09);
+  if (birthday && sound) PlayRole(Chime);
+ }
+ void CheckTimeAwareness(DateTime now) {
+  if (companionBubble.IsHitTestVisible) return;
+  string date = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+  int bRole = BirthdayRoleOn(now);
+  WindowTime w = TimeWindows(now);
+  if (bRole >= 0 && lastBirthdayDate != date) {
+   lastBirthdayDate = date;
+   CelebrateDay(true);
+   ShowBubble("🎂 今天是" + names[bRole] + "的生日（" + string.Format("{0:00}.{1:00}", now.Month, now.Day) + "）！生日快乐呀 🎉", 7.0, "#FFF6E6", "#F3C88B", "#8F4F14");
+  } else if (w == WindowTime.Morning && lastGreetDate != date) {
+   lastGreetDate = date;
+   Gesture(GestureKind.Stretch);
+   ShowBubble("早安呀～ 伸个懒腰，今天也要加油！");
+  } else if (w == WindowTime.Lunch && lastLunchDate != date) {
+   lastLunchDate = date;
+   ShowBubble("🍚 午饭时间到啦，记得好好吃饭休息～");
+  } else if ((w & WindowTime.Dinner) != 0 && lastDinnerDate != date) {
+   lastDinnerDate = date;
+   ShowBubble("🍜 晚饭时间到啦，辛苦啦，去吃点好吃的吧～");
+  } else if ((w & WindowTime.Friday) != 0 && lastFridayDate != date) {
+   lastFridayDate = date;
+   CelebrateDay(false);
+   ShowBubble("周五啦！下班快乐 🎉");
+  } else if (w == WindowTime.Night && lastNightDate != date) {
+   lastNightDate = date;
+   ShowBubble("🌙 夜深啦，早点休息呀～ 晚安");
+  }
+ }
+
+ enum GestureKind { Jump, Stretch, Hop, Nod, Tilt }
+ GestureKind gesture;
+ double gestureUntil;
+ void Gesture(GestureKind kind) {
+  gesture = kind;
+  lastActiveTime = clock.Elapsed.TotalSeconds;
+  gestureUntil = lastActiveTime + .72;
+ }
+ void CompanionPose(Seat seat, double t, ref double rotation, ref double shift, ref double lift) {
+  if (Expression(seat,t) == Emote.Shy) { rotation += 6; lift += side * .025; }
+  if (seat == dizzySeat && t < dizzyUntil) {
+   rotation += 9.5 * Math.Sin(t * 14);
+   shift += side * .04 * Math.Cos(t * 11);
+  }
+  if (t >= gestureUntil) return;
+  double v = Math.Sin(Math.PI * (gestureUntil - t) / .72);
+  if (gesture == GestureKind.Tilt) rotation += 10 * v;
+  else if (gesture == GestureKind.Nod) { rotation += 5 * v; lift += side * .017 * v; }
+  else {
+   if (gesture == GestureKind.Stretch) rotation -= 6 * v;
+   lift -= side * (gesture == GestureKind.Jump ? .095 : .05) * v;
+  }
+ }
+
+ double teaseBoost = 1, dizzyUntil, dizzyCooldownUntil, prevAngle, accum, windowStart;
+ Seat teaseSeat, dizzySeat;
+ bool hasPrev, hasMouse;
+ Point priorMouse;
+ readonly Queue<Point> angleHistory = new Queue<Point>();
+ static bool UpdateDizzyAccumulator(double angle, double now, ref double prevAngle, ref double accum,
+                                    ref double windowStart, ref bool hasPrev) {
+  if (!hasPrev || now - windowStart > 1.8) {
+   hasPrev = true;
+   prevAngle = angle;
+   windowStart = now;
+   accum = 0;
+   return false;
+  }
+  double delta = angle - prevAngle;
+  if (delta > Math.PI) delta -= 2 * Math.PI;
+  if (delta < -Math.PI) delta += 2 * Math.PI;
+  prevAngle = angle;
+  if (Math.Abs(delta) < .003 || Math.Abs(delta) > 1.2) return false;
+  accum += delta;
+  return Math.Abs(accum) >= 4 * Math.PI - 1e-10;
+ }
+ bool TrackAngle(double angle, double t) {
+  // Store angle samples, subtracting only the arcs that leave the sliding window.
+  while (angleHistory.Count > 0 && t - angleHistory.Peek().X > 1.8) {
+   Point old = angleHistory.Dequeue();
+   if (angleHistory.Count == 0) hasPrev = false;
+   else {
+    Point first = angleHistory.Peek();
+    windowStart = first.X;
+    accum -= first.Y - old.Y;
+   }
+  }
+  bool trigger = UpdateDizzyAccumulator(angle, t, ref prevAngle, ref accum, ref windowStart, ref hasPrev);
+  double baseline = angleHistory.Count == 0 ? 0 : angleHistory.Peek().Y;
+  angleHistory.Enqueue(new Point(t, baseline + accum));
+  return trigger;
+ }
+ Point HeadAt(Seat seat) {
+  if (seat != null) return new Point(seat.cx, SeatY - DockWidth(DockMode.Taskbar) * 1.25 * (845.0 / 1280 - .23));
+  return new Point(Canvas.GetLeft(panel) + Canvas.GetLeft(art) + art.Width * .5,
+                   Canvas.GetTop(panel) + Canvas.GetTop(art) + art.Height * .23);
+ }
+ void TrackMouseTease(double curWinX, double curWinY, double t, double dt) {
+  var mouse = new Point(curWinX, curWinY);
+  bool enabled = !dragging && !draggingEnsemble && !Sleeping && !wide && !frozen && !through;
+  double speed = enabled && hasMouse ? (mouse - priorMouse).Length / (dt * side) : 0;
+  priorMouse = mouse;
+  hasMouse = enabled;
+  Seat target = ensembleCount > 1 ? SeatAtX(curWinX) : null;
+  if (hasPrev && teaseSeat != null && seats.Contains(teaseSeat) && (mouse - HeadAt(teaseSeat)).Length <= .85 * side)
+   target = teaseSeat;
+  Vector offset = mouse - HeadAt(target);
+  double dist = offset.Length / side;
+  double gain = dist < .72 ? 1 + 1.2 * ClampRange((speed - .8) / 3, 0, 1) : 1;
+  teaseBoost += (gain - teaseBoost) * (1 - Math.Exp(-dt * (gain > teaseBoost ? 13 : 4)));
+  if (target != teaseSeat || !enabled || dist < .12 || dist > .85 || t < dizzyCooldownUntil) {
+   hasPrev = false;
+   angleHistory.Clear();
+  }
+  teaseSeat = target;
+  if (enabled && dist >= .12 && dist <= .85 && t >= dizzyCooldownUntil) {
+   if (TrackAngle(Math.Atan2(offset.Y, offset.X), t)) {
+    dizzySeat = target;
+    dizzyUntil = t + 2.2;
+    dizzyCooldownUntil = t + 4.5;
+    ShowBubble("呜哇…转晕啦 💫", 2.4, "#F6F0FF", "#D3BEF5", "#6B42B0");
+   }
+  }
+  dizzyGlyph.Visibility = t < dizzyUntil ? Visibility.Visible : Visibility.Collapsed;
+  peaceGlyph.Visibility = t < peaceUntil ? Visibility.Visible : Visibility.Collapsed;
+  if (t < dizzyUntil) {
+   Point p = HeadAt(dizzySeat);
+   orbit.Angle = t * 300;
+   Canvas.SetLeft(dizzyGlyph, p.X - 10 + side * .23 * Math.Cos(t * 7));
+   Canvas.SetTop(dizzyGlyph, p.Y - side * (.26 + .05 * Math.Sin(t * 7)) - 12);
+  }
+  if (t < peaceUntil) {
+   Point p = HeadAt(ensembleCount > 1 ? SeatAtX(Width / 2) : null);
+   Canvas.SetLeft(peaceGlyph, p.X + side * .22);
+   Canvas.SetTop(peaceGlyph, p.Y - side * .26 - 14);
+  }
+ }
+
+ const int WM_CLIPBOARDUPDATE = 0x031D;
+ const uint CF_BITMAP = 2, CF_DIB = 8, CF_UNICODETEXT = 13;
+ [DllImport("user32.dll")] static extern bool AddClipboardFormatListener(IntPtr hwnd);
+ [DllImport("user32.dll")] static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
+ [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
+ bool clipboardRegistered;
+ double clipboardCooldownUntil;
+ enum ClipboardKind { None, Screenshot, Text }
+ static ClipboardKind ClassifyClipboard(bool hasBitmap, bool hasText) {
+  return hasBitmap ? ClipboardKind.Screenshot : hasText ? ClipboardKind.Text : ClipboardKind.None;
+ }
+ static bool AcceptClipboard(ClipboardKind kind, double now, ref double until) {
+  if (kind == ClipboardKind.None || now < until) return false;
+  until = now + 4;
+  return true;
+ }
+ void ClipboardChanged() {
+  double now = pomoClock.Elapsed.TotalSeconds;
+  if (frozen || dndHidden || wide || forceSleep || now < clipboardCooldownUntil) return;
+  ClipboardKind kind = ClassifyClipboard(IsClipboardFormatAvailable(CF_BITMAP) || IsClipboardFormatAvailable(CF_DIB),
+                                         IsClipboardFormatAvailable(CF_UNICODETEXT));
+  if (!AcceptClipboard(kind, now, ref clipboardCooldownUntil)) return;
+  Wake();
+  if (kind == ClipboardKind.Screenshot) {
+   flashOverlay.Width = Width;
+   flashOverlay.Height = Height;
+   flashOverlay.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(.42, 0, TimeSpan.FromSeconds(.28)) {
+    FillBehavior = FillBehavior.Stop
+   });
+   TriggerEmote(Emote.Surprised, clock.Elapsed.TotalSeconds, 1.6);
+   peaceUntil = clock.Elapsed.TotalSeconds + 1.6;
+   Gesture(GestureKind.Hop);
+   ShowBubble("茄子 ✌ 拍好啦！", 2.6, "#FFF7EC", "#F1D4A6", "#8A5A12");
+  } else {
+   Gesture(GestureKind.Nod);
+   ShowBubble("记下来啦 ✍️", 2.2, "#EEF6FF", "#BED6F4", "#2E5B94");
+  }
+ }
+
+ [StructLayout(LayoutKind.Sequential)]
+ struct SYSTEM_POWER_STATUS {
+  public byte ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag;
+  public uint BatteryLifeTime, BatteryFullLifeTime;
+ }
+ [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS s);
+ [Flags] enum StatusNotice { None = 0, Low = 1, Plugged = 2, Offline = 4, Online = 8 }
+ bool statusInit, lowBattery, previousAC, previousOnline;
+ double breathOffset;
+ double BreathTime(double t) { return breathOffset + (lowBattery ? .78 : 1) * t; }
+ readonly Queue<StatusNotice> notices = new Queue<StatusNotice>();
+ static StatusNotice EvaluatePowerAndNet(bool hasBattery, bool onAC, int percent, bool online,
+                                        ref bool hasInit, ref bool prevLowBat, ref bool prevAC, ref bool prevOnline) {
+  bool low = hasBattery && !onAC && percent < 20;
+  StatusNotice result = low && !prevLowBat ? StatusNotice.Low : StatusNotice.None;
+  if (hasInit && hasBattery && !prevAC && onAC) result |= StatusNotice.Plugged;
+  if (hasInit && online != prevOnline) result |= online ? StatusNotice.Online : StatusNotice.Offline;
+  hasInit = true;
+  prevLowBat = low;
+  prevAC = !hasBattery || onAC;
+  prevOnline = online;
+  return result;
+ }
+ void PollStatus() {
+  SYSTEM_POWER_STATUS s;
+  bool battery = GetSystemPowerStatus(out s) && (s.BatteryFlag & 128) == 0 &&
+                 s.BatteryLifePercent <= 100 && s.ACLineStatus <= 1;
+  bool online;
+  try { online = System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable(); }
+  catch (System.Net.NetworkInformation.NetworkInformationException) { online = previousOnline; }
+  double t = clock.Elapsed.TotalSeconds, phase = BreathTime(t);
+  StatusNotice changes = EvaluatePowerAndNet(battery, s.ACLineStatus == 1, s.BatteryLifePercent, online,
+                                            ref statusInit, ref lowBattery, ref previousAC, ref previousOnline);
+  breathOffset += phase - BreathTime(t);
+  foreach (StatusNotice n in new[] { StatusNotice.Low, StatusNotice.Plugged, StatusNotice.Offline, StatusNotice.Online })
+   if ((changes & n) != 0) notices.Enqueue(n);
+ }
+ void ShowStatus(StatusNotice n) {
+  switch (n) {
+   case StatusNotice.Low:
+    TriggerEmote(Emote.Surprised, clock.Elapsed.TotalSeconds, 1.4);
+    Gesture(GestureKind.Hop);
+    ShowBubble("电量告急…快插电 🪫", 4.5, "#FFF0F0", "#F0B9B9", "#A63A3A"); break;
+   case StatusNotice.Plugged:
+    Gesture(GestureKind.Hop);
+    ShowBubble("满血复活 ⚡", 3.2, "#EDFAF0", "#B2DFBE", "#247040"); break;
+   case StatusNotice.Offline:
+    Gesture(GestureKind.Tilt);
+    ShowBubble("咦？好像断网啦 ❓", 4.0, "#F5F2FA", "#CFC5E3", "#5A4A7A"); break;
+   case StatusNotice.Online:
+    Gesture(GestureKind.Hop);
+    ShowBubble("网络回来啦 ✨", 3.0, "#EDFAF0", "#B2DFBE", "#247040"); break;
+  }
+ }
+
+ void CheckCompanionA() {
+  int[] dates = { 725, 305, 1130, 919, 424, 602 };
+  for (int i = 0; i < dates.Length; i++)
+   if (BirthdayRoleOn(new DateTime(2026, dates[i] / 100, dates[i] % 100)) != i || names[i] != "生醒亮糊虎远"[i].ToString())
+    throw new Exception("Birthday " + i);
+  var friday = new DateTime(2026, 1, 2);
+  if (BirthdayRoleOn(friday) != -1 || SleepSecondsAt(friday) != 150 || SleepSecondsAt(friday.AddHours(5)) != 300 ||
+      EffectiveSleepSeconds != SleepSecondsAt(DateTime.Now)) throw new Exception("Companion clock");
+  for (int i = 0; i < 1440; i++) {
+   DateTime sample = friday.AddMinutes(i);
+   int hm = sample.Hour * 100 + sample.Minute;
+   WindowTime expected = hm < 500 ? WindowTime.Night : hm >= 600 && hm < 1030 ? WindowTime.Morning :
+    hm >= 1155 && hm < 1230 ? WindowTime.Lunch : hm >= 1800 && hm < 1845 ? WindowTime.Dinner : WindowTime.None;
+   if (TimeWindows(sample.AddDays(1)) != expected) throw new Exception("Saturday " + hm);
+   if (hm >= 1730 && hm < 1900) expected |= WindowTime.Friday;
+   if (TimeWindows(sample) != expected) throw new Exception("Friday " + hm);
+  }
+  foreach (double step in new[] { .02, .08 }) {
+   double angle = 0, total = 0, start = 0;
+   bool has = false;
+   for (int i = 0; i <= 64; i++) {
+    double a = i * Math.PI / 16;
+    bool hit = UpdateDizzyAccumulator(Math.Atan2(Math.Sin(a), Math.Cos(a)), i * step, ref angle, ref total, ref start, ref has);
+    if (hit != (i == 64 && step == .02)) throw new Exception("Dizzy threshold");
+   }
+  }
+  // A clockwise gesture starting late in an existing window must still count.
+  for (int i = 0; i <= 100; i++) {
+   double a = -Math.Max(0, i - 36) * Math.PI / 16;
+   if (TrackAngle(Math.Atan2(Math.Sin(a), Math.Cos(a)), i * .02) != (i == 100))
+    throw new Exception("Sliding dizzy window");
+  }
+  hasPrev = false;
+  angleHistory.Clear();
+  double until = 0;
+  if (ClassifyClipboard(true, true) != ClipboardKind.Screenshot || ClassifyClipboard(true, false) != ClipboardKind.Screenshot ||
+      ClassifyClipboard(false, true) != ClipboardKind.Text || ClassifyClipboard(false, false) != ClipboardKind.None ||
+      AcceptClipboard(ClipboardKind.None, 1, ref until) || !AcceptClipboard(ClipboardKind.Text, 1, ref until) ||
+      AcceptClipboard(ClipboardKind.Screenshot, 4.99, ref until) || !AcceptClipboard(ClipboardKind.Screenshot, 5, ref until))
+   throw new Exception("Clipboard formats or cooldown");
+  bool init = false, low = false, ac = false, net = false;
+  if (EvaluatePowerAndNet(false,false,0,true,ref init,ref low,ref ac,ref net) != StatusNotice.None ||
+      EvaluatePowerAndNet(true,false,20,true,ref init,ref low,ref ac,ref net) != StatusNotice.None ||
+      EvaluatePowerAndNet(true,false,19,true,ref init,ref low,ref ac,ref net) != StatusNotice.Low || !low ||
+      EvaluatePowerAndNet(true,false,15,true,ref init,ref low,ref ac,ref net) != StatusNotice.None ||
+      EvaluatePowerAndNet(true,true,15,true,ref init,ref low,ref ac,ref net) != StatusNotice.Plugged || low ||
+      EvaluatePowerAndNet(true,true,40,false,ref init,ref low,ref ac,ref net) != StatusNotice.Offline ||
+      EvaluatePowerAndNet(true,true,40,true,ref init,ref low,ref ac,ref net) != StatusNotice.Online)
+   throw new Exception("Power/network transitions");
+
+  ResizePet(180);
+  SetDockMode(DockMode.Taskbar);
+  ShowBubble("早安呀～ 伸个懒腰，今天也要加油！");
+  double y = Canvas.GetTop(companionBubble);
+  if (companionBubble.IsHitTestVisible || double.IsInfinity(companionBubble.MaxWidth) ||
+      companionBubble.DesiredSize.Width <= 0 || Panel.GetZIndex(companionBubble) != 92)
+   throw new Exception("Bubble layout");
+  StartPomoFocus(25);
+  root.Measure(new Size(Width, Height));
+  root.Arrange(new Rect(0, 0, Width, Height));
+  double above = Canvas.GetTop(companionBubble);
+  if (pomoBadge.Visibility != Visibility.Visible || above >= y || above < 0 || companionBubble.ActualHeight <= 0 ||
+      above + companionBubble.ActualHeight > Canvas.GetTop(pomoBadge) || companionBubble.ActualWidth > companionBubble.MaxWidth)
+   throw new Exception("Bubble overlap");
+  ResizePet(100);
+  ShowBubble("🍜 晚饭时间到啦，辛苦啦，去吃点好吃的吧～", 4, "#FFFDFC", "#DFD3EE", "#44354F", true);
+  UpdatePomoBadge(pomoClock.Elapsed.TotalSeconds);
+  if (!companionBubble.IsHitTestVisible || Canvas.GetTop(companionBubble) + companionBubble.DesiredSize.Height >
+      Canvas.GetTop(pomoBadge) || Canvas.GetTop(pomoBadge) + pomoBadge.DesiredSize.Height > SeatY)
+   throw new Exception("Small persistent bubble");
+  StopPomo();
+  HideBubble();
+ }
+}
+
+
+partial class Band {
+ enum AccessoryMode { Auto, None, Xmas, Cny, Party }
+ AccessoryMode accessoryMode, currentAccessory = AccessoryMode.None;
+ static AccessoryMode ResolveAccessory(AccessoryMode mode, DateTime now) {
+  if (mode != AccessoryMode.Auto) return mode;
+  if (BirthdayRoleOn(now)>=0) return AccessoryMode.Party;
+  if (now.Month==12 && now.Day>=20 && now.Day<=28) return AccessoryMode.Xmas;
+  if ((now.Month==1 && (now.Day==1 || now.Day>=20)) || (now.Month==2 && now.Day<=20)) return AccessoryMode.Cny;
+  return AccessoryMode.None;
+ }
+ void RefreshAccessory(DateTime now) {
+  AccessoryMode next=ResolveAccessory(accessoryMode,now);
+  if (next==currentAccessory) return;
+  currentAccessory=next;
+  pId=-1;
+  if (ensembleCount>1) RenderEnsemble(clock.Elapsed.TotalSeconds,0,double.NaN,double.NaN);
+  else if (!wide) Perform(clock.Elapsed.TotalSeconds,0);
+  art.InvalidateVisual();
+ }
+
+ enum Emote { None, Happy, Shy, Pout, Surprised }
+ Emote activeEmote, lastExpression;
+ double emoteUntil, liftStarted;
+ bool poutShown;
+ readonly Queue<double>[] pats = Array.ConvertAll(new int[6], delegate(int n) { return new Queue<double>(); });
+ void TriggerEmote(Emote emote,double now,double duration) {
+  activeEmote=emote;
+  emoteUntil=now+duration;
+  foreach (Seat s in seats) { s.activeEmote=emote; s.emoteUntil=emoteUntil; }
+ }
+ Emote Expression(Seat s,double t) {
+  if (s!=null) return t<s.emoteUntil ? s.activeEmote : Emote.None;
+  return t<emoteUntil ? activeEmote : Emote.None;
+ }
+ void RecordPat(Seat s,double t) {
+  Queue<double> history=pats[s==null ? id : s.id];
+  while (history.Count>0 && t-history.Peek()>8) history.Dequeue();
+  history.Enqueue(t);
+  if (history.Count<5) return;
+  history.Clear();
+  if (s==null) TriggerEmote(Emote.Shy,t,2.6);
+  else { s.activeEmote=Emote.Shy; s.emoteUntil=t+2.6; }
+  ShowBubble("诶嘿…别一直摸啦 ///",2.6,"#FFF1F5","#F2C6D3","#A34264");
+ }
+ void CheckLiftPout(double t) {
+  if (poutShown || t-liftStarted<=4) return;
+  poutShown=true;
+  TriggerEmote(Emote.Pout,t,2.6);
+  art.InvalidateVisual();
+  ShowBubble("快放我下来！",2.6);
+ }
+
+ readonly int[] affection = new int[6];
+ static int AffectionLevel(int xp) {
+  return xp>=360 ? 5 : xp>=220 ? 4 : xp>=120 ? 3 : xp>=50 ? 2 : 1;
+ }
+ void ReadCompanionPrefs(string[] lines) {
+  Array.Clear(affection,0,6);
+  int v;
+  if (lines.Length>11) {
+   string[] values=lines[11].Split(',');
+   if (values.Length==6) for (int i=0;i<6;i++)
+    if (int.TryParse(values[i],out v) && v>=0) affection[i]=v;
+  }
+  accessoryMode=lines.Length>12 && int.TryParse(lines[12],out v) && v>=0 && v<=4 ? (AccessoryMode)v : AccessoryMode.Auto;
+  sedentaryEnabled=lines.Length<=14 || lines[14]!="0";
+  nowPlayingEnabled=lines.Length<=15 || lines[15]!="0";
+  walkEnabled=lines.Length<=13 || lines[13]!="0";
+ }
+ int GrantSnack(int r,int points) {
+  int before=AffectionLevel(affection[r]);
+  affection[r]=Math.Min(int.MaxValue-points,affection[r])+points;
+  int after=AffectionLevel(affection[r]);
+  return after>before ? after : 0;
+ }
+ readonly TextBlock snackIcon=Label("",26,"#B25B37");
+ bool snackActive;
+ static readonly string[] treats={"🍬 糖果","☕ 咖啡","🍰 蛋糕"};
+ static readonly string[] replies={"好甜呀，分你一半～","好香！又有精神排练啦～","这块蛋糕好好吃呀！"};
+ static readonly string[] milestones={"",""," 下次也一起听歌吧～"," 给你留了前排的座位！"," 新歌第一个唱给你听！"," 你是我们永远的乐队搭档！"};
+ void FeedSnack(int index) {
+  if (wide || dragging || draggingEnsemble || fileHover) return;
+  if (frozen) Pause();
+  Wake();
+  FoodNotice("");
+  snackActive=success=true;
+  snackIcon.Text=treats[index].Split(' ')[0];
+  foodSeat=ensembleCount>1 ? SeatAtX(Width/2) : null;
+  int level=0;
+  if (ensembleCount==1) level=GrantSnack(id,10);
+  else foreach (Seat s in seats) level=Math.Max(level,GrantSnack(s.id,6));
+  Save();
+  TriggerEmote(Emote.Happy,eatStart,2.8);
+  PlayEat();
+  ShowBubble(level>0 ? "🎉 好感度升到 Lv."+level+"！"+milestones[level] : replies[index],3.1,"#FFF1F5","#F2C6D3","#A34264");
+ }
+ double SnackMouthX(double cx) {
+  if (IsPeek) return cx;
+  int r=foodSeat==null ? id : foodSeat.id;
+  bool sit=dockMode==DockMode.Taskbar;
+  bool alt=sit && UseAltSit(r,WantRight(foodSeat==null ? 0 : seats.IndexOf(foodSeat),ensembleCount));
+  EyeOverlay[] eyes=!sit ? seatEyeOverlays[r] : alt ? sitAltEyeOverlays[r] : sitEyeOverlays[r];
+  double ratio=eyes.Length==0 ? (alt ? .56 : .44) : (eyes[0].Cx+eyes[1].Cx)/2/(sit ? 1024 : 1254);
+  return cx+(ratio-.5)*(sit ? DockWidth(DockMode.Taskbar) : side);
+ }
+ void FlySnack(double cx,double mouth,double ceiling,double elapsed) {
+  double u=ClampRange(elapsed/.48,0,1);
+  snackIcon.Visibility=u<1 ? Visibility.Visible : Visibility.Collapsed;
+  Rect work=DockWork();
+  double sign=Left+cx>work.Left+work.Width/2 ? -1 : 1;
+  Canvas.SetLeft(snackIcon,cx-14+sign*side*.58*(1-u));
+  Canvas.SetTop(snackIcon,Math.Max(ceiling,mouth-18-side*(.38*(1-u)+.24*Math.Sin(Math.PI*u))));
+  snackIcon.Opacity=1-u*u*u;
+ }
+
+ void AddCompanionRows(StackPanel stack) {
+  var strip=TrayRow(0);
+  strip.Width=274;
+  strip.Margin=new Thickness(0,6,0,5);
+  string[] labels={"自动","无","圣诞","围巾","派对"};
+  foreach (AccessoryMode option in Enum.GetValues(typeof(AccessoryMode))) {
+   AccessoryMode choice=option;
+   bool selected=accessoryMode==choice;
+   var chip=TrayButton(labels[(int)choice],54.8,27,delegate {
+    accessoryMode=choice; RefreshAccessory(DateTime.Now); Save(); RefreshTrayMenu();
+   },selected ? "#7951AF" : "#F3EDF9",selected ? "#FFFFFF" : "#524363",selected ? "#69429F" : "#E9DDF8");
+   chip.ToolTip=new[]{"自动换装","不戴配饰","圣诞帽","新年围巾","生日帽"}[(int)choice];
+   strip.Children.Add(chip);
+  }
+  stack.Children.Add(strip);
+  var row=TrayRow(0);
+  row.Width=274;
+  row.Margin=new Thickness(0,0,0,4);
+  for(int i=0;i<3;i++) {
+   int n=i;
+   var snack=TrayButton(treats[i],88,28,AfterTrayClose(()=>FeedSnack(n)),"#FFF1E6","#8A4E27","#FFE2CA");
+   if(i>0) snack.Margin=new Thickness(5,0,0,0);
+   row.Children.Add(snack);
+  }
+  stack.Children.Add(row);
+
+ }
+
+ bool walkEnabled=true, walking;
+ double nextWalk, walkFrom, walkTo, walkStart, walkDuration;
+ readonly DrawingGroup walkDrawing=new DrawingGroup();
+ bool CanWalk(double t) {
+  return walkEnabled && ensembleCount==1 && dockMode==DockMode.Taskbar && !Sleeping && !forceSleep &&
+   !frozen && !dndHidden && !dragging && !armed && !IsMenuOpen && !relaying && !wide && !fileHover &&
+   !eatActive && !measuring && t-lastInteract>8;
+ }
+ static bool WalkDestination(Rect work,double width,double start,double delta,out double target) {
+  target=ClampRange(start+delta,work.Left,work.Right-width);
+  double distance=Math.Abs(target-start);
+  return width<=work.Width && distance>=140 && distance<=260;
+ }
+ void ScheduleWalk(double t) { nextWalk=t+55+40*random.NextDouble(); }
+ bool BeginWalk(double t) {
+  if (!CanWalk(t) || vidFrames[id]==null || walkFrames[id]==null) return false;
+  Rect work=DockWork();
+  double dx=random.Next(140,261)*(random.Next(2)==0 ? -1 : 1);
+  if (!WalkDestination(work,Width,Left,dx,out walkTo) && !WalkDestination(work,Width,Left,-dx,out walkTo)) {
+   // The relay window has wide transparent wings. Trim only empty space at the screen edge.
+   double mid=Left+Width/2, compact=Math.Min(Width,DockWidth(DockMode.Taskbar)+240);
+   double start=mid-compact/2;
+   if (!WalkDestination(work,compact,start,dx,out walkTo) && !WalkDestination(work,compact,start,-dx,out walkTo)) return false;
+   Width=compact; Left=start; Canvas.SetLeft(panel,Width/2-.74*side);
+  }
+  walkFrom=Left; walkStart=t; walkDuration=1.6+random.NextDouble();
+  walking=true;
+  turn.Angle=sway.X=sway.Y=0; breath.ScaleX=breath.ScaleY=1;
+  return true;
+ }
+ void AbortWalk() {
+  if (!walking) return;
+  walking=false;
+  ScheduleWalk(clock.Elapsed.TotalSeconds);
+  pId=-1;
+  UpdateDockVisual(0);
+  Perform(clock.Elapsed.TotalSeconds,0);
+  art.InvalidateVisual();
+ }
+ bool TickWalk(double t) {
+  if (!walking) {
+   if (nextWalk==0) ScheduleWalk(t);
+   if (t<nextWalk || !CanWalk(t)) return false;
+   if (!BeginWalk(t)) { ScheduleWalk(t); return false; }
+  }
+  if (!CanWalk(t)) { AbortWalk(); return false; }
+  double elapsed=t-walkStart, travel=elapsed-.7, finish=1.4+walkDuration;
+  if (elapsed>=finish) {
+   Left=walkTo; AbortWalk(); Save(); return false;
+  }
+  double u=ClampRange(travel/walkDuration,0,1);
+  Left=walkFrom+(walkTo-walkFrom)*(.5-.5*Math.Cos(Math.PI*u));
+  double k=side*1.22/heights[id], w=DockWidth(DockMode.Taskbar);
+  using (var g=walkDrawing.Open()) {
+   double edge=Math.Min(elapsed,finish-elapsed);
+   // Lift the seated pose into the first video frame without a lingering double silhouette.
+   double blend=Smooth5(ClampRange((edge-.045)/.05,0,1));
+   if (blend<1) {
+    g.PushOpacity(1-blend);
+    g.PushTransform(new TranslateTransform(0,-side*.068*Smooth5(ClampRange(edge/.09,0,1))));
+    g.PushTransform(new ScaleTransform(w/N,w/N));
+    RenderRoleFrame(g,id,true,1,0,0,0,0,0,UseAltSit(id,WantRight(0,1)));
+    g.Pop(); g.Pop(); g.Pop();
+   }
+   g.PushOpacity(blend);
+   g.PushTransform(new TranslateTransform(w/2,w*845/1024+k*.018));
+   g.PushTransform(new ScaleTransform(walkTo<walkFrom ? -k : k,k));
+   g.PushTransform(new TranslateTransform(0,-ground));
+   if (travel<0) StandOrSit(g,id,0,(elapsed-.08)/.62,false,0,0,0,0);
+   else if (travel<walkDuration) PersonSide(g,id,0,travel*2.5,1,0,0);
+   else StandOrSit(g,id,0,(travel-walkDuration)/.62,true,0,0,0,0);
+   g.Pop(); g.Pop(); g.Pop(); g.Pop();
+  }
+  art.InvalidateVisual();
+  return true;
+ }
+
+ void CheckCompanionB() {
+  if (accXmas==null || accParty==null || accCny==null || accXmas.PixelWidth!=256 || accParty.PixelWidth!=256 || accCny.PixelWidth!=256)
+   throw new Exception("Accessory resources");
+  if (ResolveAccessory(AccessoryMode.Auto,new DateTime(2026,7,25))!=AccessoryMode.Party ||
+      ResolveAccessory(AccessoryMode.Auto,new DateTime(2026,12,25))!=AccessoryMode.Xmas ||
+      ResolveAccessory(AccessoryMode.Auto,new DateTime(2026,1,25))!=AccessoryMode.Cny ||
+      ResolveAccessory(AccessoryMode.Auto,new DateTime(2026,8,15))!=AccessoryMode.None ||
+      ResolveAccessory(AccessoryMode.Xmas,new DateTime(2026,4,24))!=AccessoryMode.Xmas)
+   throw new Exception("Holiday dates");
+  int[] xp={0,49,50,119,120,219,220,359,360};
+  for (int i=0;i<xp.Length;i++) if (AffectionLevel(xp[i])!=i/2+1) throw new Exception("XP threshold");
+  for(int i=0;i<6;i++) affection[i]=10*i;
+  accessoryMode=AccessoryMode.Cny; walkEnabled=false;
+  Save();
+  string[] saved=System.IO.File.ReadAllLines(prefs);
+  for (int n=7;n<=11;n++) {
+   string[] old=new string[n]; Array.Copy(saved,old,n); ReadCompanionPrefs(old);
+   if (!walkEnabled || accessoryMode!=AccessoryMode.Auto || Array.Exists(affection,v=>v!=0)) throw new Exception("Legacy companion prefs");
+  }
+  ReadCompanionPrefs(saved);
+  if (walkEnabled || accessoryMode!=AccessoryMode.Cny || string.Join(",",affection)!="0,10,20,30,40,50") throw new Exception("Companion prefs");
+  sound=false;
+  affection[id]=40;
+  FeedSnack(0);
+  if (affection[id]!=50 || !((TextBlock)companionBubble.Child).Text.Contains("Lv.2") || activeEmote!=Emote.Happy)
+   throw new Exception("Snack level up");
+  DrawFood(eatStart+.2);
+  if (snackIcon.Visibility!=Visibility.Visible || paper.Visibility==Visibility.Visible) throw new Exception("Snack flight");
+  HideFood();
+  SetEnsemble(3,false);
+  Array.Clear(affection,0,6);
+  FeedSnack(2);
+  for (int i=0;i<6;i++) if (affection[i]!=(SeatByRole(i)==null ? 0 : 6)) throw new Exception("Group feeding");
+  foreach (Seat s in seats) if (Expression(s,eatStart+1)!=Emote.Happy) throw new Exception("Seat happiness");
+  HideFood(); SetEnsemble(1,false);
+  TriggerEmote(Emote.Surprised,10,1);
+  if (Expression(null,10.5)!=Emote.Surprised || Expression(null,11)!=Emote.None) throw new Exception("Emote expiry");
+  pats[id].Clear();
+  RecordPat(null,0);
+  for (int i=0;i<4;i++) RecordPat(null,10+i);
+  if (activeEmote==Emote.Shy) throw new Exception("Old pat counted");
+  RecordPat(null,14);
+  if (Expression(null,15)!=Emote.Shy) throw new Exception("Shy");
+  liftStarted=20; poutShown=false;
+  CheckLiftPout(24);
+  if (poutShown) throw new Exception("Early pout");
+  CheckLiftPout(24.01);
+  if (!poutShown || activeEmote!=Emote.Pout) throw new Exception("Pout");
+  poutShown=false; HideBubble();
+  walkEnabled=true;
+  SetDockMode(DockMode.Taskbar,true);
+  double target;
+  if (!WalkDestination(new Rect(-100,0,1000,600),400,350,250,out target) || target!=500)
+   throw new Exception("Walk boundary");
+  double t=clock.Elapsed.TotalSeconds;
+  lastInteract=t-10; last=t-1;
+  if (!BeginWalk(t) || !TickWalk(t+.35) || !TickWalk(t+1.5) || walkDrawing.Bounds.IsEmpty ||
+      walkTo<DockWork().Left || walkTo+Width>DockWork().Right+.01) throw new Exception("Start walk");
+  Hit(false);
+  if (walking || !LiveSit || art.Source!=frame) throw new Exception("Walk interruption");
+  lastInteract=t-10;
+  if (!BeginWalk(t) || !TickWalk(t+walkDuration+1) || TickWalk(t+walkDuration+1.5) || Math.Abs(Left-walkTo)>.01)
+   throw new Exception("Walk completion");
+  lastInteract=t-10;
+  stroke=t-2;
+  nearX=nearY=0;
+  if (!BeginWalk(t) || !TickWalk(t+1.5)) throw new Exception("Pat walk setup");
+  CheckWalkStroke(Width/2+side*.1,SeatY-side*.99,t+1.5);
+  if (walking || !LiveSit || art.Source!=frame || stroke!=t+1.5 || !headPat)
+   throw new Exception("Hover pat during walk");
+  CompanionPreview();
+ }
+ void CompanionPreview() {
+  var sheet=new DrawingVisual();
+  var original=currentAccessory;
+  using (var g=sheet.RenderOpen()) {
+   for(int row=0;row<2;row++) {
+    double top=row*380;
+    g.DrawRectangle(Ink(row==0 ? "#F9EEE7" : "#EEEAF9"),null,new Rect(0,top,1600,380));
+    g.DrawRectangle(Ink("#302C43"),null,new Rect(0,top+239,1600,141));
+    for(int i=0;i<6;i++) {
+     int role=row==0 ? i : new[]{0,3,4,5,0,2}[i];
+     currentAccessory=row==0 ? (AccessoryMode)(2+i/2) : i==4 ? AccessoryMode.Xmas : i==5 ? AccessoryMode.Cny : AccessoryMode.None;
+     Emote mood=row==1 && i<4 ? (Emote)(i+1) : Emote.None;
+     double x=(i+.5)*1600/6;
+     g.PushTransform(new TranslateTransform(x-122,top+239-244*845.0/1024));
+     g.PushTransform(new ScaleTransform(244.0/N,244.0/N));
+     RenderRoleFrame(g,role,true,1,0,0,0,0,0,row==1 && i>=4,0,0,mood);
+     g.Pop(); g.Pop();
+     string title=row==0 ? names[i] : new[]{"开心","害羞","气鼓鼓","惊讶","反向 · 圣诞帽","反向 · 围巾"}[i];
+     var text=new FormattedText(title,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,
+      new Typeface(uiFont,FontStyles.Normal,FontWeights.SemiBold,FontStretches.Normal),16,Ink("#F6E8FA"),1.0);
+     g.DrawText(text,new Point(x-text.Width/2,top+345));
+    }
+   }
+  }
+  currentAccessory=original;
+  var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap(1600,760,96,96,System.Windows.Media.PixelFormats.Pbgra32);
+  bmp.Render(sheet);
+  var enc=new System.Windows.Media.Imaging.PngBitmapEncoder();
+  enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+  using(var f=System.IO.File.Create("companion_check.png")) enc.Save(f);
+ }
+
+}

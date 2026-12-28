@@ -21,10 +21,20 @@ import AppKit
         precondition(decoded.current == 3 && !decoded.sound && decoded.side == 155)
         precondition(decoded.order.first == 5 && decoded.point == CGPoint(x:100,y:200))
         precondition(decoded.facingMode == .smart && decoded.dndAuto && !decoded.musicReact)
+        precondition(decoded.accessoryMode == .auto && decoded.affection == [0,0,0,0,0,0])
+        precondition(decoded.walkEnabled && decoded.sedentaryEnabled && decoded.nowPlayingEnabled)
+        decoded.accessoryMode = .cny
+        decoded.affection[4] = 50
+        decoded.walkEnabled = false
+        decoded.sedentaryEnabled = false
+        decoded.nowPlayingEnabled = false
         decoded.facingMode = .left
         decoded.musicReact = true
         decoded.dndAuto = false
         let saved = try JSONDecoder().decode(BandSettings.self,from:JSONEncoder().encode(decoded))
+        precondition(saved.accessoryMode == .cny && saved.affection[4] == 50)
+        precondition(!saved.walkEnabled && !saved.sedentaryEnabled && !saved.nowPlayingEnabled)
+        checkCompanion()
         precondition(saved.facingMode == .left && saved.musicReact && !saved.dndAuto)
         precondition(FacingMode.allCases.map(\.rawValue) == [0,1,2])
         for mode in FacingMode.allCases {
@@ -111,6 +121,10 @@ import AppKit
         let seat = CGRect(x:170,y:90,width:100,height:100)
         for i in 0..<6 {
             for direction in [CGFloat(-1),1] {
+                let walk = Stroll(start:0,origin:0,distance:direction*200)
+                for frame in 0...125 {
+                    stage.drawStroll(i,walk,CGFloat(frame)/30,rect:seat,side:100)
+                }
                 stage.renderRoleFrame(i,sit:true,rect:seat,elapsed:0.15,angle:14.5,blink:1,
                                       direction:direction,useAlt:true,legSwing:direction)
             }
@@ -121,6 +135,7 @@ import AppKit
             }
         }
         try facingCheck()
+        try companionCheck()
         for mode in ["sitbar","ensemble","sleep"] {
             let width = 1920, height = mode == "sitbar" ? 800 : 420
             let g = CGContext(data:nil,width:width,height:height,bitsPerComponent:8,bytesPerRow:width*4,
@@ -130,7 +145,7 @@ import AppKit
                 let id = mode == "sitbar" ? i : defaultOrder[i]
                 let r = CGRect(x:i*320,y:0,width:320,height:400)
                 if mode == "sleep" {
-                    g.sprite("sleep\(id)", r)
+                    g.drawSleep(id,r,[AccessoryMode.xmas,.cny,.party][i%3])
                 } else {
                     g.renderRoleFrame(id,sit:true,rect:r,elapsed:0.14,angle:14.5,blink:mode == "sitbar" ? 1:0,direction:1)
                     if mode == "sitbar" {
@@ -148,6 +163,82 @@ import AppKit
             let name = "macos_\(mode)_check.png"
             try image.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:name))
         }
+    }
+
+    private static func checkCompanion() {
+        func date(_ md:Int,_ hour:Int = 12) -> Date {
+            localCalendar.date(from:DateComponents(year:2026,month:md/100,day:md%100,hour:hour))!
+        }
+        precondition(names == ["生","醒","亮","糊","虎","远"])
+        for (role,md) in [725,305,1130,919,424,602].enumerated() {
+            precondition(birthdayRole(on:date(md)) == role)
+            precondition(resolveAccessory(.auto,on:date(md)) == .party)
+            precondition(resolveAccessory(.xmas,on:date(md)) == .xmas)
+            precondition(resolveAccessory(.none,on:date(md)) == .none)
+        }
+        for md in [1220,1225,1228] { precondition(resolveAccessory(.auto,on:date(md)) == .xmas) }
+        for md in [101,120,131,201,220] { precondition(resolveAccessory(.auto,on:date(md)) == .cny) }
+        for md in [102,119,221,815,1219,1229] {
+            precondition(birthdayRole(on:date(md)) == -1 && resolveAccessory(.auto,on:date(md)) == .none)
+        }
+        precondition(isLateNight(date(101,4)) && !isLateNight(date(101,5)))
+        precondition([0,49,50,119,120,219,220,359,360].map(affectionLevel) == [1,1,2,2,3,3,4,4,5])
+        for sign in [CGFloat(1),-1] {
+            var fast = Circles(), slow = Circles()
+            for i in 0...80 {
+                let a = sign*CGFloat(i)*CGFloat.pi/20
+                let angle = atan2(sin(a),cos(a))
+                precondition(fast.sample(angle:angle,now:Double(i)*0.02) == (i == 80))
+                precondition(!slow.sample(angle:angle,now:Double(i)*0.04))
+            }
+        }
+        var active = ActiveClock()
+        precondition(!active.advance(dt:15,idle:0))
+        precondition(!active.advance(dt:3600,idle:0) && active.seconds == 15)
+        precondition(!active.advance(dt:1,idle:300) && active.seconds == 0)
+        for i in 1...3600 { precondition(active.advance(dt:1,idle:0) == (i == 3600)) }
+        var queue = ReminderQueue()
+        queue.add("取消",minutes:15,wallNow:20)
+        queue.add("喝水\n休息",minutes:5,wallNow:20)
+        queue.cancel(queue.items[1].id)
+        precondition(queue.items[0].remaining(at:319) == 1)
+        precondition(queue.takeDue(wallNow:319,hidden:false) == nil)
+        // Simulate waking after the deadline while fullscreen DND is still active.
+        precondition(queue.items[0].remaining(at:3920) == 0)
+        precondition(queue.takeDue(wallNow:3920,hidden:true) == nil)
+        precondition(queue.takeDue(wallNow:3921,hidden:false)?.text == "喝水 休息")
+        precondition(queue.items.isEmpty && cleanLine(String(repeating:"歌",count:50)).count == 38)
+    }
+
+    @MainActor private static func companionCheck() throws {
+        let g = CGContext(data:nil,width:1600,height:760,bitsPerComponent:8,bytesPerRow:6400,
+                          space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+        g.translateBy(x:0,y:760)
+        g.scaleBy(x:1,y:-1)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext:g,flipped:true)
+        g.paint("#FFFDFC")
+        g.fill(CGRect(x:0,y:0,width:1600,height:760))
+        g.paint("#F4EAF9")
+        g.fill(CGRect(x:0,y:370,width:1600,height:390))
+        for y in [248,628] {
+            g.paint("#DFD1E9")
+            g.fill(CGRect(x:20,y:y,width:1560,height:5))
+        }
+        let modes:[AccessoryMode] = [.xmas,.cny,.party]
+        let moods:[Emote] = [.happy,.shy,.pout,.surprised,.none,.none]
+        for i in 0..<6 {
+            let r = CGRect(x:30+i*260,y:50,width:240,height:300)
+            g.renderRoleFrame(i,sit:true,rect:r,elapsed:10,angle:0,blink:0,accessory:modes[i/2])
+            let accessory:AccessoryMode = i == 4 ? .xmas : i == 5 ? .cny : .none
+            g.renderRoleFrame(i,sit:true,rect:r.offsetBy(dx:0,dy:380),elapsed:10,angle:0,blink:0,
+                              useAlt:i >= 4,accessory:accessory,mood:moods[i])
+        }
+        drawPomoBadge("⏰ 喝水休息一下吧    ×",rest:true,in:CGRect(x:555,y:380,width:220,height:32))
+        drawPomoBadge("🎵 下一首：《小小乐队》 - 全员",rest:true,in:CGRect(x:800,y:380,width:280,height:32))
+        let image = NSBitmapImageRep(cgImage:g.makeImage()!)
+        try image.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:"macos_v635_check.png"))
     }
 
     @MainActor private static func facingCheck() throws {

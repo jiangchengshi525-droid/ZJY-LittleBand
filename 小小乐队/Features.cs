@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Diagnostics;
 using System.Windows.Media.Animation;
@@ -202,8 +202,16 @@ partial class Band {
  }
 
  void SetDndHidden(bool hide) {
+  if (hide) AbortWalk();
   if (hide == dndHidden) return;
   dndHidden = hide;
+  if (reminderDialog != null) {
+   if (hide) reminderDialog.Hide();
+   else {
+    reminderDialog.ShowActivated=false;
+    reminderDialog.Show();
+   }
+  }
   Opacity = hide ? 0 : 1;
   SetThrough(through);
   if (hide) EndFrames();
@@ -217,11 +225,12 @@ partial class Band {
  int guardTicks;
  void GuardTick(object sender, EventArgs args) {
   if (pomoState != PomoState.Off || pomoBanner != null) AdvancePomo(pomoClock.Elapsed.TotalSeconds);
+  if (!measuring && hwnd != IntPtr.Zero) CompanionGuard(pomoClock.Elapsed.TotalSeconds);
   if (++guardTicks == 8) {
    guardTicks = 0;
-   if (IsMenuOpen) return;
-   SetDndHidden(dndAuto && FullscreenActive());
+   if (!IsMenuOpen) SetDndHidden(dndAuto && FullscreenActive());
   }
+  if (hwnd != IntPtr.Zero && !measuring) ToolsTick(pomoClock.Elapsed.TotalSeconds);
   EnsureAboveTaskbar();
  }
 
@@ -347,6 +356,7 @@ partial class Band {
  void UpdatePomoBadge(double now) {
   if (pomoState == PomoState.Off && pomoBanner == null) {
    pomoBadge.Visibility = Visibility.Collapsed;
+   if (companionBubble.Visibility == Visibility.Visible) PlaceBubble();
    return;
   }
   int seconds = RemainingSeconds(now);
@@ -370,7 +380,8 @@ partial class Band {
   double head = dockMode == DockMode.Taskbar || ensembleCount > 1 ?
    SeatY - DockWidth(DockMode.Taskbar) * 845 / 1024 : side * .86;
   Canvas.SetLeft(pomoBadge, ClampRange((Width - size.Width) / 2, x0, x1 - size.Width));
-  Canvas.SetTop(pomoBadge, ClampRange(head - size.Height - 6, y0, y1 - size.Height));
+  if (companionBubble.Visibility == Visibility.Visible) PlaceBubble();
+  else Canvas.SetTop(pomoBadge, ClampRange(head - size.Height - 6, y0, y1 - size.Height));
  }
 
  void CheckFeatures() {
@@ -404,7 +415,7 @@ partial class Band {
   dndAuto = false;
   Save();
   string[] saved = File.ReadAllLines(prefs);
-  if (saved.Length != 11 || saved[9] != "1" || saved[10] != "0") throw new Exception("Feature settings");
+  if (saved.Length != 16 || saved[9] != "1" || saved[10] != "0") throw new Exception("Feature settings");
   for (int n = 7; n <= 11; n++) {
    var lines = new string[n];
    Array.Copy(saved, lines, n);

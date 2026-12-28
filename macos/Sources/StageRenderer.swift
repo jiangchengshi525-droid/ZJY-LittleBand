@@ -64,7 +64,8 @@ extension CGContext {
     }
     func paint(_ hex:String) { setFillColor(ink(hex).cgColor) }
     func renderRoleFrame(_ id:Int, sit:Bool, rect:CGRect, elapsed:CGFloat, angle:CGFloat, blink:CGFloat, direction:CGFloat = 1,
-                         useAlt:Bool = false, legSwing:CGFloat = 0) {
+                         useAlt:Bool = false, legSwing:CGFloat = 0, accessory:AccessoryMode = .none,
+                         mood:Emote = .none) {
         saveGState()
         defer { restoreGState() }
         let box = CGRect(x:0,y:0,width:sit ? 1024 : 1254,height:sit ? 1280 : 1254)
@@ -105,7 +106,7 @@ extension CGContext {
                     sprite(key,box)
                 }
             }
-            clip(to:CGRect(x:0,y:0,width:1024,height:848))
+            clip(to:CGRect(x:0,y:-220,width:1024,height:1068))
         }
         if alt { sprite(key,box) }
         else if id == 0 && elapsed < 0.85 {
@@ -206,7 +207,9 @@ extension CGContext {
                 mask(cut); sprite(key,box)
             }
         } else { sprite(key,box) }
-        if blink > 0 {
+        accessoryArt(id,accessory,sit:sit,alt:alt)
+        expressionArt(id,mood,sit:sit,alt:alt)
+        if blink > 0 && mood != .happy {
             let eyes = (alt ? sitAltEyeOverlays : sit ? Art.sitEyeOverlays:Art.seatEyeOverlays)[id]
             guard eyes.count == 2 else { return }
             let slope = atan2(eyes[1].1-eyes[0].1,eyes[1].0-eyes[0].0)
@@ -225,6 +228,137 @@ extension CGContext {
                 addQuadCurve(to:CGPoint(x:x+width,y:end),control:CGPoint(x:x,y:lash+arch))
                 setStrokeColor(ink("#2B1A16").cgColor); setLineWidth(6.2); setLineCap(.round); strokePath()
                 restoreGState()
+            }
+        }
+    }
+}
+
+private typealias Placement = (CGFloat,CGFloat,CGFloat,CGFloat)
+private let hats:[Placement] = [(508,128,415,-6),(522,126,425,5),(520,126,410,-4),
+                                (585,134,420,-4),(580,126,415,5),(548,122,405,-5)]
+private let scarves:[Placement] = [(510,552,295,0),(465,556,295,0),(528,556,295,0),
+                                   (596,568,280,4),(588,556,285,-3),(548,540,285,0)]
+private let parties:[Placement] = [(535,84,275,-8),(545,82,275,8),(538,82,270,-6),
+                                   (600,88,275,-6),(552,84,275,-8),(554,78,270,8)]
+private let corrections:[CGFloat] = [-102,48,10,-20,1,14]
+private let centers:[CGFloat] = [605,512,600,630,620,625]
+private let collars:[CGFloat] = [590,582,580,608,553,560]
+private let sleepers:[CGFloat] = [420,491,475,463,480,465]
+private let glint = svg("M0,-38 Q5,-5 30,0 Q5,5 0,38 Q-5,5 -30,0 Q-5,-5 0,-38 Z")
+private let anger = svg("M-26,-6 Q-6,-5 -6,-25 M6,-25 Q5,-6 26,-6 M26,6 Q6,5 6,25 M-6,25 Q-5,6 -26,6")
+private let surprise = svg("M-13,-50 Q0,-60 13,-50 L6,12 L-6,12 Z")
+
+extension CGContext {
+    func drawSleep(_ id:Int,_ rect:CGRect,_ accessory:AccessoryMode) {
+        sprite("sleep"+String(id),rect)
+        layer {
+            translateBy(x:rect.minX,y:rect.minY)
+            scaleBy(x:rect.width/1024,y:rect.height/1280)
+            accessoryArt(id,accessory,sit:true,alt:false,asleep:true)
+        }
+    }
+    private func accessoryArt(_ id:Int,_ mode:AccessoryMode,sit:Bool,alt:Bool,asleep:Bool = false) {
+        guard mode != .none && mode != .auto else { return }
+        let scarf = mode == .cny, party = mode == .party
+        var (x,y,size,angle) = (scarf ? scarves : party ? parties : hats)[id]
+        if asleep {
+            x = sleepers[id]+(scarf ? 22:0)
+            if scarf { y = 527 }
+        } else if !sit {
+            x = centers[id]
+            y = scarf ? collars[id] : party ? 34:80
+            size *= 1.23
+        } else if alt {
+            x = 1024-x+corrections[id]
+            angle = -angle
+        }
+        layer {
+            translateBy(x:x,y:y)
+            rotate(by:angle * .pi/180)
+            if alt { scaleBy(x:-1,y:1) }
+            sprite(scarf ? "acc_cny" : party ? "acc_party":"acc_xmas",
+                   CGRect(x:-size/2,y:-size/2,width:size,height:size))
+        }
+    }
+    func expressionArt(_ id:Int,_ mood:Emote,sit:Bool,alt:Bool) {
+        guard mood != .none else { return }
+        let center = !sit ? centers[id] : alt ? 1024-hats[id].0+corrections[id] : hats[id].0
+        let eyes = (alt ? sitAltEyeOverlays : sit ? Art.sitEyeOverlays : Art.seatEyeOverlays)[id]
+        saveGState()
+        defer { restoreGState() }
+        setLineCap(.round)
+        for i in 0..<2 {
+            let sign:CGFloat = i == 0 ? -1:1
+            let fallback:(CGFloat,CGFloat,CGFloat,CGFloat,String) = (center+sign*59,sit ? 360:415,0,0,"#FFDDCE")
+            let (x,y,a,b,color) = eyes.isEmpty ? fallback:eyes[i]
+            setStrokeColor(ink("#553333").cgColor)
+            setLineWidth(7)
+            if mood == .happy && !eyes.isEmpty {
+                paint(color)
+                fillEllipse(in:CGRect(x:x-a-3,y:y-b-3,width:2*a+6,height:2*b+6))
+                move(to:CGPoint(x:x-17,y:y+5))
+                addQuadCurve(to:CGPoint(x:x+17,y:y+5),control:CGPoint(x:x,y:y-17))
+                strokePath()
+            }
+            if mood == .happy || mood == .shy {
+                let cx = x+sign*26
+                setFillColor(ink("#FF8396").withAlphaComponent(0.48).cgColor)
+                fillEllipse(in:CGRect(x:cx-32,y:y+23,width:64,height:30))
+                if mood == .shy {
+                    setStrokeColor(ink("#EB6D89").cgColor)
+                    setLineWidth(5)
+                    for j in -1...1 {
+                        let px = cx+CGFloat(j)*13
+                        move(to:CGPoint(x:px-5,y:y+47))
+                        addLine(to:CGPoint(x:px+5,y:y+29))
+                    }
+                    strokePath()
+                }
+            } else if mood == .pout {
+                move(to:CGPoint(x:x-sign*13,y:y-30))
+                addLine(to:CGPoint(x:x+sign*18,y:y-44))
+                strokePath()
+            }
+        }
+        let offset:CGFloat = sit ? 272:345
+        translateBy(x:center+(alt ? -offset:offset),y:sit ? 238:275)
+        if mood == .pout {
+            setStrokeColor(ink("#DD413A").cgColor)
+            addPath(anger)
+            strokePath()
+        } else if mood != .shy {
+            paint(mood == .happy ? "#FFBF26":"#EF4742")
+            setStrokeColor(ink("#FFDC76").cgColor)
+            setLineWidth(5)
+            addPath(mood == .happy ? glint:surprise)
+            if mood == .surprised { addEllipse(in:CGRect(x:-10,y:25,width:20,height:20)) }
+            drawPath(using:.fillStroke)
+        }
+    }
+    func drawStroll(_ id:Int,_ walk:Stroll,_ time:CGFloat,rect:CGRect,side:CGFloat) {
+        let t = time-walk.start
+        let scale = side*1.22/Art.heights[id]
+        let floorY = rect.minY+rect.height*845/1280+scale*0.018
+        saveGState()
+        defer { restoreGState() }
+        if walk.distance < 0 {
+            translateBy(x:2*rect.midX,y:0)
+            scaleBy(x:-1,y:1)
+        }
+        if t < 0.82 || t >= 0.82+walk.duration {
+            let q = unit(min(t,walk.duration+1.64-t)/0.82)
+            func mix(_ a:[CGFloat],_ b:[CGFloat]) -> CGFloat { a[id]+(b[id]-a[id])*smooth(q) }
+            let size = scale*mix(Art.vidScale0,Art.vidScale1)*512/276
+            let x = rect.midX+scale*mix(Art.vidShiftX0,Art.vidShiftX1)
+            let y = floorY+scale*mix(Art.vidShiftY0,Art.vidShiftY1)
+            sprite(String(format:"vid%d_%02d",id,Int((19*q).rounded())),
+                   CGRect(x:x-size/2,y:y-size*496/512,width:size,height:size))
+        } else {
+            layer {
+                translateBy(x:rect.midX,y:floorY)
+                let h = scale*Art.heights[id]
+                sprite(String(format:"wvid%d_%02d",id,Int((t-0.82)*16)%16),
+                       CGRect(x:-h*280/720,y:-h*752/720,width:h*560/720,height:h*760/720))
             }
         }
     }

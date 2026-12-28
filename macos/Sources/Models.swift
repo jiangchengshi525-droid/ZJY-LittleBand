@@ -37,6 +37,10 @@ struct BandSettings: Codable {
     var musicReact: Bool = false
     var dndAuto: Bool = true
 
+    var accessoryMode:AccessoryMode = .auto
+    var affection = [0,0,0,0,0,0]
+    var walkEnabled = true, sedentaryEnabled = true, nowPlayingEnabled = true
+
     init() {}
     init(from decoder:Decoder) throws {
         let c = try decoder.container(keyedBy:CodingKeys.self)
@@ -49,6 +53,13 @@ struct BandSettings: Codable {
         facingMode = try c.decodeIfPresent(FacingMode.self, forKey:.facingMode) ?? facingMode
         musicReact = try c.decodeIfPresent(Bool.self, forKey:.musicReact) ?? musicReact
         dndAuto = try c.decodeIfPresent(Bool.self, forKey:.dndAuto) ?? dndAuto
+        accessoryMode = try c.decodeIfPresent(AccessoryMode.self, forKey:.accessoryMode) ?? .auto
+        if let xp = try c.decodeIfPresent([Int].self, forKey:.affection), xp.count == 6 {
+            affection = xp.map { min(Int.max-10,max(0,$0)) }
+        }
+        walkEnabled = try c.decodeIfPresent(Bool.self, forKey:.walkEnabled) ?? true
+        sedentaryEnabled = try c.decodeIfPresent(Bool.self, forKey:.sedentaryEnabled) ?? true
+        nowPlayingEnabled = try c.decodeIfPresent(Bool.self, forKey:.nowPlayingEnabled) ?? true
         point = try c.decodeIfPresent(CGPoint.self, forKey:.point)
     }
 
@@ -82,6 +93,9 @@ final class AssetLibrary {
             else { fatalError("Invalid PNG: "+path) }
             cache[key] = image
         }
+        load("acc_xmas","配饰/hat_xmas")
+        load("acc_cny","配饰/scarf_cny")
+        load("acc_party","配饰/hat_party")
         let pets = try! FileManager.default.contentsOfDirectory(atPath:root.appendingPathComponent("音乐桌宠六人组").path)
         for i in 0..<6 {
             let file = pets.first { $0.hasPrefix("0\(i+1)-") && $0.hasSuffix(".png") }!
@@ -99,6 +113,31 @@ final class AssetLibrary {
     }
     subscript(_ key:String) -> CGImage { cache[key]! }
     func verifyAllLoaded() -> Bool {
-        cache.count == 294 && cache.values.allSatisfy { $0.width > 0 && $0.height > 0 }
+        cache.count == 297 && cache.values.allSatisfy { $0.width > 0 && $0.height > 0 }
     }
 }
+
+enum AccessoryMode:Int, Codable, CaseIterable {
+    case auto = 0, none = 1, xmas = 2, cny = 3, party = 4
+    var label:String { ["自动","无","圣诞","围巾","派对"][rawValue] }
+}
+enum Emote:Int { case none = 0, happy = 1, shy = 2, pout = 3, surprised = 4 }
+
+let localCalendar = Calendar(identifier:.gregorian)
+func monthDay(_ date:Date) -> Int {
+    localCalendar.component(.month,from:date)*100 + localCalendar.component(.day,from:date)
+}
+func birthdayRole(on date:Date) -> Int {
+    [725,305,1130,919,424,602].firstIndex(of:monthDay(date)) ?? -1
+}
+func isLateNight(_ date:Date) -> Bool { localCalendar.component(.hour,from:date) < 5 }
+func resolveAccessory(_ mode:AccessoryMode, on date:Date) -> AccessoryMode {
+    guard mode == .auto else { return mode }
+    if birthdayRole(on:date) >= 0 { return .party }
+    switch monthDay(date) {
+    case 1220...1228: return .xmas
+    case 101,120...220: return .cny
+    default: return .none
+    }
+}
+func affectionLevel(_ xp:Int) -> Int { 1 + [50,120,220,360].filter { xp >= $0 }.count }

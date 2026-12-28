@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'macos/**'
+      - '配饰/**'
       - '坐栏反/**'
       - '.github/workflows/build-macos.yml'
 permissions:
@@ -13,7 +14,14 @@ jobs:
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
-      - run: chmod +x macos/build_macos.sh
+      - name: Check source line endings and shell syntax
+        run: |
+          if git grep -n $'\r' -- '*.swift' '*.sh' '*.yml'; then
+            echo "::error::Use LF line endings"
+            exit 1
+          fi
+          bash -n macos/build_macos.sh
+          chmod +x macos/build_macos.sh
       - name: Build and test macOS Beta
         run: |
           set -o pipefail
@@ -29,34 +37,39 @@ jobs:
       - name: Verify Universal executable
         working-directory: macos/build
         run: |
+          for check in sitbar ensemble sleep facing_features v635; do
+            test -s "../../macos_${check}_check.png"
+          done
           info=$(file LittleBand.app/Contents/MacOS/LittleBand)
           echo "$info"
           grep -q arm64 <<< "$info"
           grep -q x86_64 <<< "$info"
       - uses: actions/upload-artifact@v4
         with:
-          name: LittleBand-macOS-v6.34-beta
+          name: LittleBand-macOS-v6.35-beta
           if-no-files-found: error
           path: |
-            LittleBand-macOS-v6.34-beta.dmg
+            LittleBand-macOS-v6.35-beta.dmg
             macos_sitbar_check.png
             macos_ensemble_check.png
             macos_sleep_check.png
             macos_facing_features_check.png
+            macos_v635_check.png
       - name: Publish macOS Beta Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          tag=v6.34-mac-beta
-          title="小小乐队 v6.34 macOS 测试版 (Beta)"
-          notes="原生 Swift 通用测试版，支持 macOS 13 及以上的 Apple Silicon 和 Intel Mac。新增智能朝向、闲时互动、番茄钟、全屏自动勿扰和听歌跟演。跟演只读取音频输出设备的运行状态，不录音。全局敲键演奏需要输入监控权限。"
+          tag=v6.35-mac-beta
+          title="小小乐队 v6.35 macOS 测试版 (Beta)"
+          notes="原生 Swift 通用测试版，支持 macOS 13 及以上的 Apple Silicon 和 Intel Mac。新增节日配饰、生日互动、投喂、散步、提醒和歌曲识别。剪贴板只检查类型。跟演只读取音频输出设备的运行状态，不录音。全局敲键演奏需要输入监控权限。"
           assets=(
-            LittleBand-macOS-v6.34-beta.dmg
+            LittleBand-macOS-v6.35-beta.dmg
             macos_sitbar_check.png
             macos_ensemble_check.png
             macos_sleep_check.png
             macos_facing_features_check.png
+            macos_v635_check.png
           )
           if gh release view "$tag" >/dev/null; then
             gh release edit "$tag" --title "$title" --notes "$notes" --prerelease

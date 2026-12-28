@@ -103,6 +103,9 @@ partial class Band {
    var name = Label((editingOrder ? (slot + 1) + ". " : id == r ? "● " : (slot + 1) + "  ") + names[r], 13, id == r ? "#7644BF" : "#3D3144");
    name.HorizontalAlignment = HorizontalAlignment.Center;
    content.Children.Add(name);
+   var badge = Label("♥ Lv." + AffectionLevel(affection[r]), 11, "#A63C64");
+   badge.HorizontalAlignment = HorizontalAlignment.Center;
+   content.Children.Add(badge);
    if (editingOrder) {
     var moves = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
     moves.Children.Add(MoveChip(pos, -1));
@@ -110,7 +113,7 @@ partial class Band {
     content.Children.Add(moves);
    }
    var tile = new Border {
-    Width = 106, Height = editingOrder ? 126 : 118, Padding = new Thickness(2, 4, 2, 2), Margin = new Thickness(4),
+    Width = 106, Height = editingOrder ? 144 : 130, Padding = new Thickness(2, 4, 2, 2), Margin = new Thickness(4),
     CornerRadius = new CornerRadius(17), Background = Ink(tones[r]), BorderThickness = new Thickness(2),
     BorderBrush = selected ? Ink("#8957CB") : Brushes.Transparent, Child = content, Cursor = Cursors.Hand, ToolTip = names[r]
    };
@@ -163,6 +166,7 @@ partial class Band {
  void Pick(int r) { if (chooser != null) chooser.Close(); Switch(r); }
 
  void Choose(bool editOrder = false) {
+  AbortWalk();
   if (chooser != null) { RefreshBoard(editOrder); chooser.Activate(); return; }
   editingOrder = editOrder;
   swapSlot = -1;
@@ -182,7 +186,7 @@ partial class Band {
   w.Activate();
  }
 
- TextBlock affection = Label("♥", 20, "#FF5975");
+ TextBlock patGlyph = Label("♥", 20, "#FF5975");
  TextBlock twinkle = Label("✦", 17, "#FFBB38");
  double touched = -10, stroke = -10, nearX, nearY, pat;
  bool headPat;
@@ -197,9 +201,31 @@ partial class Band {
   direction = u < 0.5 ? -1 : 1;
   touched = clock.Elapsed.TotalSeconds;
   lastActiveTime = touched;
-  affection.Text = headPat ? "♥" : "✦ !";
-  affection.Foreground = Ink(headPat ? "#FF5975" : "#FFAE24");
+  if (headPat) RecordPat(null, touched);
+  patGlyph.Text = headPat ? "♥" : "✦ !";
+  patGlyph.Foreground = Ink(headPat ? "#FF5975" : "#FFAE24");
   if (clicked && !headPat) Hit(false);
+ }
+
+ void CheckStroke(Point p,double t,double u,double vHead) {
+  // Hover-stroke ONLY inside actual hair/head zone; never triggers Hit() or notes.
+  bool overHair = Math.Abs(u) < 0.30 && Math.Abs(vHead) < 0.16;
+  if (!through && !relaying && overHair && Math.Abs(u - nearX) + Math.Abs(vHead - nearY) > 0.025 && t - stroke > 0.78) {
+   Touch(p, false);
+   stroke = t;
+  }
+  nearX = u;
+  nearY = vHead;
+ }
+
+ void CheckWalkStroke(double x,double y,double t) {
+  // Follow the head through the lift and return.
+  double elapsed=t-walkStart;
+  double stand=Smooth5(ClampRange(Math.Min(elapsed,walkDuration+1.4-elapsed)/.7,0,1));
+  double seated=HeadAt(null).Y;
+  double headY=seated+(SeatY-.99*side-seated)*stand;
+  CheckStroke(new Point(x-Canvas.GetLeft(panel),y-Canvas.GetTop(panel)),t,
+   (x-Width/2)/side,(y-headY)/side);
  }
 
  void React(Point p, double t) {
@@ -211,14 +237,7 @@ partial class Band {
   double f = t - touched;
   pat = f < 0.82 ? Math.Sin(f * Math.PI / 0.82) * Math.Sin(f * 14) : 0;
 
-  // Hover-stroke ONLY inside actual hair/head zone; never triggers Hit() or notes.
-  bool overHair = Math.Abs(u) < 0.30 && Math.Abs(vHead) < 0.16;
-  if (!through && !relaying && overHair && Math.Abs(u - nearX) + Math.Abs(vHead - nearY) > 0.025 && t - stroke > 0.78) {
-   Touch(p, false);
-   stroke = t;
-  }
-  nearX = u;
-  nearY = vHead;
+  CheckStroke(p,t,u,vHead);
 
   double d = Math.Sqrt(u * u + vBody * vBody);
   cursorNear = !through && !relaying && d < 0.58;
@@ -234,11 +253,11 @@ partial class Band {
   }
 
   if (f < 0.85 && !relaying) {
-   affection.Opacity = Math.Sin(f * Math.PI / 0.85);
-   Canvas.SetLeft(affection, hx + side * (-.08 + direction * (0.34 + 0.08 * f)));
-   Canvas.SetTop(affection, hy - side * (.04 + f * .36));
+   patGlyph.Opacity = Math.Sin(f * Math.PI / 0.85);
+   Canvas.SetLeft(patGlyph, hx + side * (-.08 + direction * (0.34 + 0.08 * f)));
+   Canvas.SetTop(patGlyph, hy - side * (.04 + f * .36));
   } else {
-   affection.Opacity = 0;
+   patGlyph.Opacity = 0;
   }
  }
 
@@ -355,11 +374,11 @@ partial class Band {
  }
 
  static Border TrayDivider() {
-  return new Border { Height = 1, Background = Ink("#EFE8F5"), Margin = new Thickness(0,8,0,8) };
+  return new Border { Height = 1, Background = Ink("#EFE8F5"), Margin = new Thickness(0,5,0,5) };
  }
 
  static Border TraySwitch(string text, bool on, Action click) {
-  var row = TrayButton(text, 274, 30, click, "#00FFFFFF", "#44354F", "#F6F0FC");
+  var row = TrayButton(text, 134, 27, click, "#00FFFFFF", "#44354F", "#F6F0FC");
   var label = (TextBlock)row.Child;
   label.HorizontalAlignment = HorizontalAlignment.Left;
   row.Child = null;
@@ -390,7 +409,10 @@ partial class Band {
    Background = Ink(tones[id]), Margin = new Thickness(0,0,8,0), Child = new Image { Source = Thumb(id) } });
   var title = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
   title.Children.Add(Label("小小乐队",16,"#352841"));
-  title.Children.Add(Label("当前值班 · " + names[id],11,"#8B7B99"));
+  trackSubtitle = Label(TraySubtitle(),11,"#79668B");
+  trackSubtitle.TextTrimming = TextTrimming.CharacterEllipsis;
+  trackSubtitle.MaxWidth = 118;
+  title.Children.Add(trackSubtitle);
   header.Children.Add(title);
   stack.Children.Add(header);
 
@@ -400,6 +422,7 @@ partial class Band {
    int r = order[slot];
    bool active = IsOnStage(r);
    var face = TrayButton(names[r],42,56,AfterTrayClose(() => Switch(r)),tones[r],"#44354F",tones[r]);
+   face.ToolTip = names[r] + " · Lv." + AffectionLevel(affection[r]);
    face.Margin = new Thickness(slot == 0 ? 0 : 4,0,0,0);
    face.BorderThickness = new Thickness(2);
    Brush normal = active ? Ink("#8957CB") : Brushes.Transparent;
@@ -445,14 +468,19 @@ partial class Band {
   }
   stack.Children.Add(new Border { Child = facingRow, Background = Ink("#F6F0FC"),
    CornerRadius = new CornerRadius(11), Margin = new Thickness(0, 5, 0, 0) });
+  AddCompanionRows(stack);
+  stack.Children.Add(TrayRow(6,
+   TrayButton("⏰ 提醒我",134,28,AfterTrayClose(OpenReminders),"#EEE5FF","#653AA8"),
+   companionBubble.IsHitTestVisible ?
+    TrayButton("✓ 收起当前提醒",134,28,DismissAlert,"#FFF1DF","#8F4A10") :
+    TrayButton(ensembleCount>1?"排排坐整齐":"回右下角",134,28,Home)));
   var size = Label("尺寸 " + side,12,"#655573");
-  size.Width = 84;
+  size.Width = 154;
   size.TextAlignment = TextAlignment.Center;
-  var sizing = TrayRow(6,TrayButton("－",38,30,() => ResizePet(side - 25)),size,
-   TrayButton("＋",38,30,() => ResizePet(side + 25)),TrayButton(ensembleCount>1?"排排坐整齐":"回右下角",96,30,Home));
-  sizing.Margin = new Thickness(0,6,0,0);
+  var sizing = TrayRow(6,TrayButton("－",54,26,() => ResizePet(side - 25)),size,
+   TrayButton("＋",54,26,() => ResizePet(side + 25)));
+  sizing.Margin = new Thickness(0,5,0,5);
   stack.Children.Add(sizing);
-  stack.Children.Add(TrayDivider());
   StackPanel timer;
   if (pomoState == PomoState.Off) {
    timer = TrayRow(6, TrayButton("🍅 专注 25分钟",168,28,delegate { StartPomoFocus(); }, "#FFF3EE","#B84232","#FFE4D9"),
@@ -467,15 +495,19 @@ partial class Band {
   timer.Width = 274;
   timer.Margin = new Thickness(0,0,0,5);
   stack.Children.Add(timer);
-  stack.Children.Add(TraySwitch("🎵  听歌跟着演", musicReact, ToggleMusicReact));
-  stack.Children.Add(TraySwitch("🎬  全屏自动勿扰", dndAuto, ToggleDndAuto));
-  stack.Children.Add(TraySwitch("🔊  声音开关",sound,delegate {
+  stack.Children.Add(TrayRow(6,TraySwitch("声音",sound,delegate {
    sound = !sound; Save(); if (sound) Play(); RefreshTrayMenu();
-  }));
-  stack.Children.Add(TraySwitch("⏸  暂停互动",frozen,Pause));
-  stack.Children.Add(TraySwitch("👻  鼠标穿透（点此恢复）",through,ToggleThrough));
-  stack.Children.Add(TraySwitch("💤  打个瞌睡",forceSleep,ToggleSleep));
-  stack.Children.Add(TraySwitch("🚀  开机自启",IsAutoStart(),ToggleAutoStart));
+  }),TraySwitch("听歌律动",musicReact,ToggleMusicReact)));
+  stack.Children.Add(TrayRow(6,TraySwitch("暂停",frozen,Pause),TraySwitch("鼠标穿透",through,ToggleThrough)));
+  stack.Children.Add(TrayRow(6,TraySwitch("打个瞌睡",forceSleep,ToggleSleep),TraySwitch("任务栏散步",walkEnabled,delegate {
+   AbortWalk(); walkEnabled=!walkEnabled; nextWalk=0; Save(); RefreshTrayMenu();
+  })));
+  stack.Children.Add(TrayRow(6,TraySwitch("全屏勿扰",dndAuto,ToggleDndAuto),TraySwitch("💧 喝水提醒",sedentaryEnabled,delegate {
+   sedentaryEnabled=!sedentaryEnabled; StepSedentary(0,0,false); Save(); RefreshTrayMenu();
+  })));
+  stack.Children.Add(TrayRow(6,TraySwitch("开机自启",IsAutoStart(),ToggleAutoStart),TraySwitch("识别歌曲",nowPlayingEnabled,delegate {
+   ToggleMediaPolling(); Save(); RefreshTrayMenu();
+  })));
   stack.Children.Add(TrayDivider());
   stack.Children.Add(TrayRow(6,
    TrayButton("🗑 打开回收站",134,34,AfterTrayClose(() => System.Diagnostics.Process.Start("shell:RecycleBinFolder"))),
@@ -501,6 +533,7 @@ partial class Band {
  }
 
  void ShowTrayMenu() {
+  AbortWalk();
   if (!IsVisible) return;
   if (chooser != null) chooser.Close();
   if (trayMenu != null) trayMenu.Close();
@@ -524,7 +557,7 @@ partial class Band {
   trayMenu = w;
   w.Deactivated += delegate { if (w.IsVisible) w.Close(); };
   w.KeyDown += (s,e) => { if (e.Key == Key.Escape) w.Close(); };
-  w.Closed += delegate { trayMenu = null; pomoTrayLabel = null; EnsureAboveTaskbar(); };
+  w.Closed += delegate { trayMenu = null; trackSubtitle = null; pomoTrayLabel = null; EnsureAboveTaskbar(); };
   w.Show();
   SetForegroundWindow(new System.Windows.Interop.WindowInteropHelper(w).Handle);
   w.Activate();

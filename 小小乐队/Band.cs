@@ -15,8 +15,8 @@ using System.Collections.Generic;
 [assembly: AssemblyTitle("小小乐队")]
 [assembly: AssemblyDescription("小小乐队 · 生醒糊远亮虎桌面宠物")]
 [assembly: AssemblyProduct("小小乐队")]
-[assembly: AssemblyVersion("6.34.0.0")]
-[assembly: AssemblyFileVersion("6.34.0.0")]
+[assembly: AssemblyVersion("6.35.0.0")]
+[assembly: AssemblyFileVersion("6.35.0.0")]
 
 partial class Band : Window {
  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -110,7 +110,7 @@ partial class Band : Window {
 
  readonly DrawingGroup live = new DrawingGroup();
  DrawingImage frame;
- Image art = new Image();
+ readonly PetImage art;
  Canvas panel = new Canvas(), root = new Canvas();
  bool wide;
  void Expand(bool next) { wide = next; }
@@ -132,7 +132,7 @@ partial class Band : Window {
    if (wide) { Relay(); return; }
    double now = clock.Elapsed.TotalSeconds;
    if (musicReact) PollMusic(now);
-   bool active = idleAnimating || (ensembleCount > 1 && AnySeatActive(now)) || armed || dragging || draggingEnsemble || fileHover || eatActive || Math.Abs(peekProgress - PeekTarget) > .005 || moving || cursorNear || activeNotes > 0 || Blinking(now) || (now - lastActiveTime < 1.35) || (now - touched < 0.90);
+   bool active = walking || now < dizzyUntil || now < gestureUntil || idleAnimating || (ensembleCount > 1 && AnySeatActive(now)) || armed || dragging || draggingEnsemble || fileHover || eatActive || Math.Abs(peekProgress - PeekTarget) > .005 || moving || cursorNear || activeNotes > 0 || Blinking(now) || (now - lastActiveTime < 1.35) || (now - touched < 0.90);
    if (!active && now - lastIdleDraw < 0.05) return;
    lastIdleDraw = now;
    Tick();
@@ -261,6 +261,7 @@ partial class Band : Window {
  }
 
  void LoadPet(int r) {
+  activeEmote = Emote.None;
   id = r;
   if (full[r] == null) full[r] = ReadArt("pet" + r, 560);
   ClearNotes();
@@ -271,7 +272,7 @@ partial class Band : Window {
   Perform(clock.Elapsed.TotalSeconds, 0);
  }
 
- const double SleepAfterSeconds = 300.0;
+
  bool forceSleep;
  double lastInteract;
  readonly TextBlock[] zzzViews = new TextBlock[3];
@@ -279,10 +280,11 @@ partial class Band : Window {
   get {
    return !wide && !relaying && !dragging && !draggingEnsemble && !fileHover && !eatActive &&
     (dockMode == DockMode.Taskbar || dockMode == DockMode.Free) &&
-    (forceSleep || (clock.Elapsed.TotalSeconds - lastInteract >= SleepAfterSeconds));
+    (forceSleep || (clock.Elapsed.TotalSeconds - lastInteract >= EffectiveSleepSeconds));
   }
  }
  void Wake(bool all = true) {
+  AbortWalk();
   double now = clock.Elapsed.TotalSeconds;
   bool wasForced = forceSleep;
   forceSleep = false;
@@ -291,6 +293,7 @@ partial class Band : Window {
   if (wasForced && trayMenu != null) RefreshTrayMenu();
  }
  void ToggleSleep() {
+  AbortWalk();
   if (forceSleep) { Wake(true); return; }
   if (wide || relaying) return;
   if (frozen) Pause();
@@ -337,7 +340,7 @@ partial class Band : Window {
   moving = time - last < 0.85 || singEnv > 0.004 || Math.Abs(bellowsPos) > 0.004 || Math.Abs(bellowsTarget) > 0.004;
   if (!relaying) {
    if (Sleeping) {
-    double sbr = Math.Sin(time * 1.25);
+    double sbr = Math.Sin(BreathTime(time) * 1.25);
     double nod = Math.Sin(time * 0.85);
     turn.Angle = (dockMode == DockMode.Free ? 4.2 : 1.8) + 1.4 * nod;
     breath.ScaleX = 1.0 - 0.014 * sbr;
@@ -347,15 +350,18 @@ partial class Band : Window {
     return;
    }
    // Intact whole-image gentle breathing, sway, and cursor follow (ZERO component layering seams!)
-   double br = Math.Sin(time * 2.10);
+   double br = Math.Sin(BreathTime(time) * 2.10);
    double gain = IsPeek ? .5 : 1;
-   turn.Angle = soloIdle.lean + gain * (dx * 3.2 + tilt + pat * direction * (headPat ? 5.2 : 3.2));
+   turn.Angle = soloIdle.lean + gain * (dx * teaseBoost * 3.2 + tilt + pat * direction * (headPat ? 5.2 : 3.2));
    breath.ScaleX = 1.0 - 0.010 * br + bounceScale * 0.022;
    breath.ScaleY = 1.0 + soloIdle.stretch + 0.012 * br - bounceScale * 0.018;
    // Let the body lean toward the cursor without sliding off its contact edge.
    bool lateral = dockMode == DockMode.PeekLeft || dockMode == DockMode.PeekRight;
-   sway.X = lateral ? 0 : gain * dx * side * .024;
+   sway.X = lateral ? 0 : gain * teaseBoost * dx * side * .024;
    sway.Y = lateral || dockMode == DockMode.Free ? gain * (dy * side * .010 - altitude * side * .0045) : 0;
+   double rot = turn.Angle, shift = sway.X, lift = sway.Y;
+   CompanionPose(null, time, ref rot, ref shift, ref lift);
+   turn.Angle = rot; sway.X = shift; sway.Y = lift;
    if (IsPeek) {
     double reach = 1 + .045 * side * peekHover * Smooth5(peekProgress) / (lateral ? art.Width : art.Height);
     breath.ScaleX *= reach;
@@ -366,6 +372,7 @@ partial class Band : Window {
 
  void Hit(bool spawnNote) {
   double t = clock.Elapsed.TotalSeconds;
+  AbortWalk();
   if (wide || frozen || t - last < 0.045) return;
   Wake(true);
   if (ensembleCount > 1 && seats.Count > 0) {
@@ -407,6 +414,7 @@ partial class Band : Window {
  }
 
  IntPtr Input(IntPtr h, int msg, IntPtr wp, IntPtr lp, ref bool handled) {
+  if (msg == WM_CLIPBOARDUPDATE && clipboardRegistered) ClipboardChanged();
   if (!dndHidden && msg == 0x0046 && lp != IntPtr.Zero && dockMode == DockMode.Taskbar &&
       !IsMenuOpen) {
    const int SWP_NOZORDER = 0x0004;
@@ -466,8 +474,9 @@ partial class Band : Window {
     m.swing = LegSwing(u);
    }
   }
-  double nod = (idle - 240) % 12;
-  if (idle >= 240 && idle < SleepAfterSeconds && nod < 3.2) {
+  double sleepAt = EffectiveSleepSeconds;
+  double nod = (idle - (sleepAt - 60)) % 12;
+  if (idle >= sleepAt - 60 && idle < sleepAt && nod < 3.2) {
    idleAnimating = true;
    double drop = Ease(nod / 2.6), snap = Ease((nod - 2.6) / .22);
    m.lids = .72 * drop * (1 - snap);
@@ -511,6 +520,12 @@ partial class Band : Window {
   double sx, sy;
   GetDpiScale(out sx, out sy);
   double curX = pt.X / sx, curY = pt.Y / sy;
+  if (TickWalk(t)) {
+   CheckWalkStroke(curX-Left,curY-Top,t);
+   prev=t;
+   return;
+  }
+  TrackMouseTease(curX - Left, curY - Top, t, dt);
   if (ensembleCount > 1 && seats.Count > 0) {
    prev = t;
    if (armed || draggingEnsemble) {
@@ -594,7 +609,7 @@ partial class Band : Window {
   beat += dt * (11 + heat * 18);
   double amp = Math.Exp(-4.6 * (t - last));
   double targetTilt = amp * Math.Sin((t - last) * 18) * 1.5 + heat * 0.75 * Math.Sin(beat);
-  double targetAlt = 1.5 * Math.Sin(t * 2.1) + amp * 5.2 + heat * 1.4 * Math.Cos(beat);
+  double targetAlt = 1.5 * Math.Sin(BreathTime(t) * 2.1) + amp * 5.2 + heat * 1.4 * Math.Cos(beat);
   tilt += (targetTilt - tilt) * (1 - Math.Exp(-dt * 20));
   altitude += (targetAlt - altitude) * (1 - Math.Exp(-dt * 18));
   double targetBounce = amp * 0.9 + heat * 0.25 * Math.Abs(Math.Sin(beat * 0.5));
@@ -626,11 +641,12 @@ partial class Band : Window {
   if (frozen) Pause();
   if (relaying) { pending = r; return; }
   if (r == id) { Hit(false); return; }
+  if (Width < side * 4.4) ResizePet(side);
   relayStartAngle = turn.Angle;
   relayStartSwayX = sway.X / side;
   relayStartSwayY = sway.Y / side;
   relayWorkArea = DockWork();
-  affection.Opacity = twinkle.Opacity = 0;
+  patGlyph.Opacity = twinkle.Opacity = 0;
   twinkle.Visibility = Visibility.Collapsed;
   relayShifted = dockMode != DockMode.Free || Top < relayWorkArea.Top;
   if (relayShifted) {
@@ -691,14 +707,14 @@ partial class Band : Window {
  static double Ease(double t) { t = Math.Max(0, Math.Min(1, t)); return t * t * (3 - 2 * t); }
 
  void Props() {
-  affection.IsHitTestVisible = twinkle.IsHitTestVisible = false;
-  affection.Opacity = twinkle.Opacity = 0;
+  patGlyph.IsHitTestVisible = twinkle.IsHitTestVisible = false;
+  patGlyph.Opacity = twinkle.Opacity = 0;
   twinkle.Visibility = Visibility.Collapsed;
   visitor.Source = new DrawingImage(stageGroup);
   visitor.Visibility = Visibility.Collapsed;
   panel.Children.Add(visitor);
   Panel.SetZIndex(relay, 2);
-  panel.Children.Add(affection);
+  panel.Children.Add(patGlyph);
   panel.Children.Add(twinkle);
   string[] zGlyphs = { "z", "Z", "z" };
   double[] zSizes = { 13, 18, 12 };
@@ -714,6 +730,7 @@ partial class Band : Window {
  }
 
  void Pause() {
+  AbortWalk();
   HidePreview();
   EndDragLift(true); HideFood();
   frozen = !frozen;
@@ -723,6 +740,7 @@ partial class Band : Window {
  }
 
  void ResizePet(int size) {
+  AbortWalk();
   if (wide) return;
   Rect work = DockWork();
   double mid = Left + Width / 2, bottom = Top + Height;
@@ -839,6 +857,7 @@ partial class Band : Window {
  void Home() { if (ensembleCount > 1) { ArrangeEnsemble(true); Save(); return; } SetDockMode(DockMode.Taskbar, true); }
 
  void SetDockMode(DockMode mode, bool resetX = false, Rect? area = null) {
+  AbortWalk();
   if (ensembleCount > 1 && mode != DockMode.Taskbar) SetEnsemble(1, false);
   if (mode != dockMode) peekProgress = peekHover = 0;
   dockMode = mode;
@@ -1014,7 +1033,9 @@ partial class Band : Window {
     sound ? "1" : "0",
     string.Join(",", Array.ConvertAll(order, v => v.ToString())),
     ((int)dockMode).ToString(), ensembleCount.ToString(), ((int)facingMode).ToString(),
-    musicReact ? "1" : "0", dndAuto ? "1" : "0"
+    musicReact ? "1" : "0", dndAuto ? "1" : "0",
+    string.Join(",", affection), ((int)accessoryMode).ToString(), walkEnabled ? "1" : "0",
+    sedentaryEnabled ? "1" : "0", nowPlayingEnabled ? "1" : "0"
    });
   } catch (IOException) { }
   catch (UnauthorizedAccessException) { }
@@ -1038,6 +1059,7 @@ partial class Band : Window {
  System.Drawing.Point dragStart;
 
  void BindMouse() {
+  PreviewMouseDown += delegate { AbortWalk(); };
   MouseLeftButtonDown += (s, e) => {
    Wake(false);
    if (e.ClickCount == 2) { EndDragLift(true); EnsembleDoubleClick(); return; }
@@ -1087,6 +1109,7 @@ partial class Band : Window {
     UnhookWinEvent(trayReorderHook);
     trayReorderHook = IntPtr.Zero;
    }
+   if (clipboardRegistered) RemoveClipboardFormatListener(hwnd);
    hwnd = IntPtr.Zero;
    if (trayMenu != null) trayMenu.Close();
    if (chooser != null) chooser.Close();
@@ -1106,6 +1129,7 @@ partial class Band : Window {
  }
 
  Band(bool test) {
+  art = new PetImage(this);
   buffer=Marshal.AllocHGlobal(128);
   tray=new Forms.NotifyIcon();
   AllowDrop = true;
@@ -1128,6 +1152,7 @@ partial class Band : Window {
   frame = new DrawingImage(live);
   Content = root;
   InitFeatures();
+  InitCompanion();
   InitEnsembleSurface();
   root.Children.Add(panel);
   art.Source = frame;
@@ -1148,6 +1173,7 @@ partial class Band : Window {
    if (File.Exists(prefs)) {
     string[] lines = File.ReadAllLines(prefs);
     ReadFeaturePrefs(lines);
+    ReadCompanionPrefs(lines);
     restore=ReadCount(lines);
     facingMode = ReadFacing(lines);
     if (lines.Length >= 4) {
@@ -1179,6 +1205,7 @@ partial class Band : Window {
    hwnd = new WindowInteropHelper(this).Handle;
    hwndSource = HwndSource.FromHwnd(hwnd);
    hwndSource.AddHook(Input);
+   if (!measuring) clipboardRegistered = AddClipboardFormatListener(hwnd);
    fgHookProc = delegate { EnsureAboveTaskbar(); };
    fgHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
     IntPtr.Zero, fgHookProc, 0, 0, WINEVENT_OUTOFCONTEXT);
@@ -1197,6 +1224,7 @@ partial class Band : Window {
    zGuard.Interval = TimeSpan.FromMilliseconds(60);
    zGuard.Tick += GuardTick;
    zGuard.Start();
+   StartTools();
    SetWindowLong(hwnd, -20, GetWindowLong(hwnd, -20) | 0x08000000);
    registered = RegisterRawInputDevices(new[] { new Device { page = 1, usage = 6, flags = 256, target = hwnd } }, 1, (uint)Marshal.SizeOf(typeof(Device)));
    if (!registered) tray.ShowBalloonTip(4000, "小小乐队", "键盘联动不可用，仍可点击角色演奏。", Forms.ToolTipIcon.Warning);
@@ -1389,7 +1417,7 @@ partial class Band : Window {
   var popup = TraySurface();
   popup.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
   Size measured = popup.DesiredSize;
-  if (measured.Width > 326 || measured.Width < 324) throw new Exception("Tray width " + measured);
+  if (measured.Height > 680 || measured.Width > 326 || measured.Width < 324) throw new Exception("Tray size " + measured);
   popup.Arrange(new Rect(measured));
   popup.UpdateLayout();
   var trayShot = new RenderTargetBitmap((int)Math.Ceiling(measured.Width), (int)Math.Ceiling(measured.Height), 96, 96, PixelFormats.Pbgra32);
@@ -1438,7 +1466,7 @@ partial class Band : Window {
   swap -= 1.28;
   Relay();
   Save();
-  if (!wide || !relaying || File.ReadAllLines(prefs).Length != 11) throw new Exception("Save");
+  if (!wide || !relaying || File.ReadAllLines(prefs).Length != 16) throw new Exception("Save");
   SwapOrder(0, 1);
   if (NextRole(1) != 0 || File.ReadAllLines(prefs)[5] != "1,0,3,5,2,4") throw new Exception("Swap");
   ResetOrder();
@@ -1468,6 +1496,9 @@ partial class Band : Window {
   Movie();
   Expand(false);
   CheckFeatures();
+  CheckCompanionA();
+  CheckCompanionB();
+  CheckTools(trayShot);
  }
 
  [STAThread] static int Main(string[] args) {
@@ -1501,6 +1532,7 @@ partial class Band {
    if (!armed || (t-pressedAt<.22 && dx*dx+dy*dy<=25)) return;
    armed=false;
    dragging=true;
+   liftStarted=t; poutShown=false;
    HideFood();
    lastLiftX=dragStart.X/sx;
    art.Source=liftArt[id];
@@ -1511,6 +1543,7 @@ partial class Band {
    Canvas.SetLeft(art,.74*side-w/2);
    Canvas.SetTop(art,.50*side-h/2);
   }
+  CheckLiftPout(t);
   Left=px-Width/2;
   Top=py-(1.15*side-.37*h);
   PreviewSnap(px,py,WorkAreaAt(px,py));
@@ -1522,7 +1555,7 @@ partial class Band {
    liftAngle=ClampRange(liftAngle+liftVel*dt,-28,28);
    if (Math.Abs(liftAngle)>=28) liftVel=0;
   }
-  turn.Angle=liftAngle;
+  turn.Angle=liftAngle + (poutShown ? 4*Math.Sin(t*15) : 0);
   breath.ScaleY=1.012+.005*Math.Cos(t*7.2);
   breath.ScaleX=1;
  }
@@ -1534,11 +1567,13 @@ partial class Band {
    if (!armed || (t - pressedAt < .16 && dx * dx + dy * dy <= 25)) return;
    armed = false;
    draggingEnsemble = true;
+   liftStarted=t; poutShown=false;
    HideFood();
   }
   double sx, sy; GetDpiScale(out sx, out sy);
   double px = q.X / sx, py = q.Y / sy;
   Rect w = WorkAreaAt(px, py);
+  CheckLiftPout(t);
   Left = ClampRange(dragEnsembleStartLeft + (px - dragEnsembleStartScreenX), w.Left, w.Right - Width);
   Top = w.Bottom - SeatY;
  }
@@ -1612,6 +1647,7 @@ partial class Band {
   fileHover=false;
   if (wide || frozen || through || dragging || draggingEnsemble || (e.AllowedEffects & DragDropEffects.Move)==0 ||
       !e.Data.GetDataPresent(DataFormats.FileDrop,false)) return;
+  if (snackActive) HideFood();
   if (ensembleCount > 1 && seats.Count > 0) foodSeat = SeatAtX(e.GetPosition(this).X);
   else foodSeat = null;
   if (e.RoutedEvent!=DragDrop.DropEvent) {
@@ -1660,6 +1696,7 @@ partial class Band {
   paper.Child=page;
   paper.RenderTransform=flight;
   food.Children.Add(paper);
+  food.Children.Add(snackIcon);
   for(int i=0;i<6;i++) {
    crumbs[i]=Label("✦♥·"[i%3].ToString(),i%3==2?24:15,i%2==0?"#FFCF66":"#FF829E");
    food.Children.Add(crumbs[i]);
@@ -1669,6 +1706,8 @@ partial class Band {
   DragLeave+=delegate { fileHover=false; };
  }
  void HideFood() {
+  snackActive=false;
+  snackIcon.Visibility=Visibility.Collapsed;
   fileHover=eatActive=success=false;
   food.Visibility=paper.Visibility=pill.Visibility=Visibility.Collapsed;
   foreach(var c in crumbs) c.Visibility=Visibility.Collapsed;
@@ -1711,6 +1750,7 @@ partial class Band {
   Canvas.SetLeft(pill,ClampRange(cx-bw/2,Math.Max(0,area.Left-Left)+2,Math.Min(Width,area.Right-Left)-bw-2));
   Canvas.SetTop(pill,ay-34<ceiling?Math.Min(Height-34,ay+ah+1):ay-34);
   pill.Visibility=fileHover || !success || f>=.12 ? Visibility.Visible:Visibility.Collapsed;
+  if(snackActive) { pill.Visibility=Visibility.Collapsed; cx=SnackMouthX(cx); }
   pill.Opacity=fileHover?1:ClampRange((1.75-f)/.38,0,1);
   if(fileHover) {
    double hop=Math.Abs(Math.Sin(t*8));
@@ -1721,7 +1761,8 @@ partial class Band {
   double bite=Chew(t);
   breath.ScaleX+=.085*bite; breath.ScaleY-=.105*bite;
   turn.Angle+=5*bite*Math.Sin((f-.38)*Math.PI/.24);
-  paper.Visibility=success && f<.42?Visibility.Visible:Visibility.Collapsed;
+  paper.Visibility=!snackActive && success && f<.42?Visibility.Visible:Visibility.Collapsed;
+  if(snackActive) FlySnack(cx,mouth,ceiling,f);
   if(paper.Visibility==Visibility.Visible) {
    double u=f/.42, k=1.15-u;
    var matrix=Matrix.Identity;

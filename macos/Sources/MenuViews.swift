@@ -22,7 +22,7 @@ private func avatar(_ id:Int,_ size:CGFloat) -> some View {
 private struct Controls:View {
     @ObservedObject var app:AppController
     var body:some View {
-        VStack(spacing:10) {
+        VStack(spacing:6) {
             HStack {
                 ForEach([DockMode.taskbar,.peekTop,.peekLeft,.peekRight],id:\.self) { mode in
                     Button(mode == .taskbar ? "坐底栏":mode.label) { app.align(mode) }
@@ -63,32 +63,51 @@ private struct Controls:View {
                 }
             }.selected(true)
             Divider()
+            Picker("配饰",selection:$app.settings.accessoryMode) {
+                ForEach(AccessoryMode.allCases,id:\.self) { mode in Text(mode.label).tag(mode) }
+            }.pickerStyle(.segmented).labelsHidden()
             HStack {
-                Toggle("听歌跟着演",isOn:$app.settings.musicReact)
-                Spacer()
-                Toggle("全屏自动勿扰",isOn:$app.settings.dndAuto)
-            }.toggleStyle(.switch).controlSize(.small)
-            HStack {
-                Toggle("声音",isOn:$app.settings.sound)
-                Toggle("暂停",isOn:$app.paused)
-                Toggle("穿透",isOn:$app.pass)
-            }.toggleStyle(.switch).controlSize(.small)
-            HStack {
-                Toggle("开机自启",isOn:Binding(get:{ app.autostart },set:{ app.toggleAutostart($0) }))
-                    .toggleStyle(.switch).controlSize(.small)
-                Spacer()
-                Button(app.forceSleep ? "☀ 叫醒大家" : "💤 打个瞌睡") { app.toggleSleep() }.selected(app.forceSleep)
+                ForEach(Snack.allCases,id:\.self) { snack in
+                    Button(snack.rawValue) { app.companion.feed(snack) }
+                        .disabled(app.paused || app.relay != nil)
+                    Spacer()
+                }
+                Button("⏰ 提醒我") { app.showReminders() }.selected(true)
             }
+            Switches(app:app)
         }
     }
 }
+private struct Switches:View {
+    @ObservedObject var app:AppController
+    var body:some View {
+        LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:6) {
+            Toggle("声音",isOn:$app.settings.sound)
+            Toggle("听歌律动",isOn:$app.settings.musicReact)
+            Toggle("暂停",isOn:$app.paused)
+            Toggle("穿透",isOn:$app.pass)
+            Toggle("打个瞌睡",isOn:Binding(get:{ app.forceSleep },set:{ _ in app.toggleSleep() }))
+            Toggle("任务栏散步",isOn:$app.settings.walkEnabled)
+            Toggle("全屏勿扰",isOn:$app.settings.dndAuto)
+            Toggle("喝水提醒",isOn:$app.settings.sedentaryEnabled)
+            Toggle("识别歌曲",isOn:$app.settings.nowPlayingEnabled)
+            Toggle("开机自启",isOn:Binding(get:{ app.autostart },set:{ app.toggleAutostart($0) }))
+        }.toggleStyle(.switch).controlSize(.small)
+    }
+}
+
 struct TrayMenuView:View {
     @ObservedObject var app:AppController
     var body:some View {
-        VStack(spacing:12) {
+        VStack(spacing:7) {
             HStack {
                 avatar(app.settings.current,44)
-                Text("小小乐队 · "+names[app.settings.current]+" 值班").font(.headline)
+                VStack(alignment:.leading,spacing:3) {
+                    Text("小小乐队 · "+names[app.settings.current]+" 值班").font(.headline)
+                    if !app.track.isEmpty {
+                        Text("♪ "+app.track).font(.caption).foregroundColor(purple).lineLimit(1).help(app.track)
+                    }
+                }
                 Spacer()
                 Button("选角") { app.choose() }
             }
@@ -136,7 +155,11 @@ struct ChooserView:View {
                 else if let a = first { swap(a,i) }
                 else { first = i }
             } label: {
-                VStack { avatar(id,68); Text(names[id]).bold() }
+                VStack(spacing:2) {
+                    avatar(id,editing ? 47:64)
+                    Text(names[id]).bold()
+                    Text("♥ Lv.\(affectionLevel(app.settings.affection[id]))").font(.caption).foregroundColor(purple)
+                }
             }
             if editing {
                 HStack {
@@ -149,7 +172,7 @@ struct ChooserView:View {
             .overlay(RoundedRectangle(cornerRadius:17).stroke((editing ? first == i:app.settings.current == id) ? purple:.clear,lineWidth:2))
     }
     var body:some View {
-        VStack(spacing:12) {
+        VStack(spacing:7) {
             HStack {
                 Text(editing ? "调整顺序":"今天谁来唱？").font(.headline)
                 Spacer()
@@ -159,8 +182,53 @@ struct ChooserView:View {
             LazyVGrid(columns:Array(repeating:GridItem(.fixed(106)),count:3)) {
                 ForEach(0..<6,id:\.self) { i in tile(i) }
             }
-            Controls(app:app)
+            ScrollView { Controls(app:app).padding(.horizontal,4) }
+                .frame(height:320)
             Text(editing ? "点击两位互换，或点 ◀ ▶ 调整":"双击换人 · 长按拎起 · 拖文件进废纸篓").font(.caption)
+        }.card()
+    }
+}
+
+struct ReminderView:View {
+    @ObservedObject var app:AppController
+    @State private var minutes = "15"
+    @State private var message = ""
+    private var duration:Int { Int(minutes) ?? 0 }
+    var body:some View {
+        VStack(alignment:.leading,spacing:12) {
+            TextField("提醒内容 · 留空则提示时间到了",text:$message)
+            HStack {
+                ForEach([5,15,30,60],id:\.self) { n in
+                    Button("\(n)分") { minutes = String(n) }.selected(duration == n)
+                }
+                TextField("自定义",text:$minutes).frame(width:60)
+                Text("分")
+            }
+            HStack {
+                Text("1–10080 分钟 · 退出应用后清空").font(.caption).foregroundColor(.secondary)
+                Spacer()
+                Button("添加提醒") {
+                    app.reminders.add(message,minutes:duration,wallNow:Date().timeIntervalSinceReferenceDate)
+                    message = ""
+                }.selected(true).disabled(!(1...10080).contains(duration))
+            }
+            Divider()
+            Text("待提醒").font(.headline)
+            ScrollView {
+                TimelineView(.periodic(from:.now,by:1)) { _ in
+                    VStack {
+                        ForEach(app.reminders.items) { item in
+                            let left = item.remaining(at:Date().timeIntervalSinceReferenceDate)
+                            HStack {
+                                Text("\(Int(ceil(left/60)))分").monospacedDigit().foregroundColor(purple)
+                                Text(item.text).lineLimit(1).help(item.text)
+                                Spacer()
+                                Button("取消") { app.reminders.cancel(item.id) }
+                            }
+                        }
+                    }
+                }
+            }.frame(height:140)
         }.card()
     }
 }

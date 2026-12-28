@@ -678,7 +678,7 @@ partial class Band {
   return pose;
  }
 
- void RenderRoleFrame(DrawingContext g, int roleId, bool sit, double strumElapsed, double strumAngle, double bellows, double sing, double mouth, double blinkClose, bool useAlt = false, double legSwing = 0, double performanceTime = 0) {
+ void RenderRoleFrame(DrawingContext g, int roleId, bool sit, double strumElapsed, double strumAngle, double bellows, double sing, double mouth, double blinkClose, bool useAlt = false, double legSwing = 0, double performanceTime = 0, Emote expression = Emote.None) {
   if(sit) {
    g.PushTransform(sitScale);
    bool alt = useAlt && sitBarAlt[roleId] != null;
@@ -705,6 +705,8 @@ partial class Band {
     if(alt) DrawLids(g,sitAltEyeOverlays[roleId],blinkClose);
     else DrawSitBarBlink(g,roleId,blinkClose);
    }
+   DrawAccessory(g,roleId,alt,true,false);
+   DrawExpression(g,roleId,alt ? sitAltEyeOverlays[roleId] : sitEyeOverlays[roleId],expression,alt,false);
    if (!groove.IsIdentity) g.Pop();
   } else {
    g.PushTransform(new ScaleTransform(N/1254.0,N/1254.0));
@@ -714,6 +716,8 @@ partial class Band {
    } else if(roleId==2) Reeds(g,bellows);
    else Singer(g,roleId,sing,mouth);
    if(blinkClose>.015) DrawSeatBlink(g,roleId,blinkClose);
+   DrawAccessory(g,roleId,false,false,false);
+   DrawExpression(g,roleId,seatEyeOverlays[roleId],expression,false,true);
   }
   g.Pop();
  }
@@ -742,14 +746,16 @@ partial class Band {
   double eKey = (id == 0 && elapsed < 0.85) ? elapsed : 1.0;
   double aKey = (id == 0 && elapsed < 0.85) ? angle : 0.0;
   bool singingAlt = useAlt && id != 0 && id != 2 && (singEnv > .004 || mouth > .004);
-  if (!singingAlt && time >= 0 && drawn == id && pId == id && pSit == frameIsSit && pAlt == useAlt && pSwing == legSwing &&
+  Emote expression = Expression(null,time);
+  if (lastExpression == expression && !singingAlt && time >= 0 && drawn == id && pId == id && pSit == frameIsSit && pAlt == useAlt && pSwing == legSwing &&
       Math.Abs(eKey - pStrum) < 0.0005 && Math.Abs(aKey - pAng) < 0.05 &&
       Math.Abs(bPos - pBellows) < 0.002 && Math.Abs(singEnv - pSing) < 0.002 &&
       Math.Abs(mouth - pMouth) < 0.002 && Math.Abs(blink - pBlink) < 0.002) return;
+  lastExpression = expression;
   pAlt = useAlt; pSwing = legSwing;
   pId = id; pSit = frameIsSit; pStrum = eKey; pAng = aKey; pBellows = bPos; pSing = singEnv; pMouth = mouth; pBlink = blink;
   using(var g=live.Open())
-   RenderRoleFrame(g,id,frameIsSit,elapsed,angle,bPos,singEnv,mouth,blink,useAlt,legSwing,time);
+   RenderRoleFrame(g,id,frameIsSit,elapsed,angle,bPos,singEnv,mouth,blink,useAlt,legSwing,time,expression);
  }
 
  void CheckSitBarAnim() {
@@ -1009,6 +1015,10 @@ partial class Band {
  void InitPoses() {
   if (posesInitialized) return;
   posesInitialized = true;
+  accXmas = ReadArt("acc_xmas",256);
+  accCny = ReadArt("acc_cny",256);
+  accParty = ReadArt("acc_party",256);
+  currentAccessory = ResolveAccessory(accessoryMode,DateTime.Now);
   var asm = Assembly.GetExecutingAssembly();
   var allRes = asm.GetManifestResourceNames();
   for (int i = 0; i < 6; i++) {
@@ -1417,4 +1427,116 @@ partial class Band {
 
 
 
+
+
+partial class Band {
+ BitmapSource accXmas, accCny, accParty;
+ static readonly int[,] hatPlacement = {
+  {508,128,415,-6},{522,126,425,5},{520,126,410,-4},{585,134,420,-4},{580,126,415,5},{548,122,405,-5}
+ };
+ static readonly int[,] scarfPlacement = {
+  {510,552,295,0},{465,556,295,0},{528,556,295,0},{596,568,280,4},{588,556,285,-3},{548,540,285,0}
+ };
+ static readonly int[,] partyPlacement = {
+  {535,84,275,-8},{545,82,275,8},{538,82,270,-6},{600,88,275,-6},{552,84,275,-8},{554,78,270,8}
+ };
+ static readonly int[] altCorrection = {-102,48,10,-20,1,14};
+ static readonly int[] freeCenter = {605,512,600,630,620,625};
+ static readonly int[] freeCollar = {590,582,580,608,553,560};
+ static readonly int[] sleepCenter = {420,491,475,463,480,465};
+ void DrawAccessory(DrawingContext g,int r,bool alt,bool sit,bool asleep) {
+  if (currentAccessory == AccessoryMode.None) return;
+  bool scarf = currentAccessory == AccessoryMode.Cny, party = currentAccessory == AccessoryMode.Party;
+  BitmapSource image = scarf ? accCny : party ? accParty : accXmas;
+  if (image == null) return;
+  int[,] table = scarf ? scarfPlacement : party ? partyPlacement : hatPlacement;
+  double x = table[r,0], y = table[r,1], size = table[r,2], angle = table[r,3];
+  if (asleep) {
+   x = sleepCenter[r] + (scarf ? 22 : 0);
+   if (scarf) y = 527;
+  } else if (!sit) {
+   x = freeCenter[r]; y = scarf ? freeCollar[r] : party ? 34 : 80;
+   size *= 1.23;
+  } else if (alt) {
+   x = 1024 - x + altCorrection[r];
+   angle = -angle;
+  }
+  g.PushTransform(new RotateTransform(angle,x,y));
+  if (alt) g.PushTransform(new ScaleTransform(-1,1,x,y));
+  g.DrawImage(image,new Rect(x-size/2,y-size/2,size,size));
+  if (alt) g.Pop();
+  g.Pop();
+ }
+
+ static Pen FacePen(string color,double width) {
+  var p = new Pen(Ink(color),width) { StartLineCap=PenLineCap.Round, EndLineCap=PenLineCap.Round, LineJoin=PenLineJoin.Round };
+  p.Freeze();
+  return p;
+ }
+ static readonly Pen smilePen = FacePen("#553333",7), blushPen = FacePen("#EB6D89",5), angerPen = FacePen("#DD413A",8);
+ static readonly Geometry smileArc = FrozenGeo("M-17,5 Q0,-17 17,5");
+ static readonly Geometry vein = FrozenGeo("M-26,-6 Q-6,-5 -6,-25 M6,-25 Q5,-6 26,-6 M26,6 Q6,5 6,25 M-6,25 Q-5,6 -26,6");
+ static readonly Geometry glint = FrozenGeo("M0,-38 Q5,-5 30,0 Q5,5 0,38 Q-5,5 -30,0 Q-5,-5 0,-38 Z");
+ static readonly Geometry alert = FrozenGeo("M-13,-50 Q0,-60 13,-50 L6,12 L-6,12 Z M-10,35 A10,10 0 1 0 10,35 A10,10 0 1 0 -10,35 Z");
+ static readonly Pen goldEdge = FacePen("#FFDC76",5);
+ void DrawExpression(DrawingContext g,int role,EyeOverlay[] eyes,Emote mood,bool alt,bool free) {
+  if (mood == Emote.None) return;
+  double center = free ? freeCenter[role] : alt ? 1024 - hatPlacement[role,0] + altCorrection[role] : hatPlacement[role,0];
+  for (int i=0;i<2;i++) {
+   double sign = i==0 ? -1 : 1;
+   EyeOverlay e = eyes.Length==0 ? new EyeOverlay(center + sign*59,free ? 415 : 360,0,0,"#FFDDCE") : eyes[i];
+   double x=e.Cx+sign*26, y=e.Cy+38;
+   if (mood==Emote.Happy) {
+    if (eyes.Length!=0) {
+     g.DrawEllipse(Ink(e.SkinHex),null,new Point(e.Cx,e.Cy),e.Rx+3,e.Ry+3);
+     g.PushTransform(new TranslateTransform(e.Cx,e.Cy));
+     g.DrawGeometry(null,smilePen,smileArc);
+     g.Pop();
+    }
+    g.DrawEllipse(Ink("#99FF8396"),null,new Point(x,y),29,14);
+   } else if (mood==Emote.Shy) {
+    g.DrawEllipse(Ink("#66FF95A0"),null,new Point(x,y),32,15);
+    for(int j=-1;j<=1;j++) g.DrawLine(blushPen,new Point(x+13*j-5,y+9),new Point(x+13*j+5,y-9));
+   } else if (mood==Emote.Pout) {
+    g.DrawLine(smilePen,new Point(e.Cx-sign*13,e.Cy-30),new Point(e.Cx+sign*18,e.Cy-44));
+   }
+  }
+  if (mood==Emote.Shy) return;
+  g.PushTransform(new TranslateTransform(center+(alt ? -1 : 1)*(free ? 345 : 272),free ? 275 : 238));
+  if (mood==Emote.Happy) g.DrawGeometry(Ink("#FFBF26"),goldEdge,glint);
+  if (mood==Emote.Pout) g.DrawGeometry(null,angerPen,vein);
+  if (mood==Emote.Surprised) g.DrawGeometry(Ink("#EF4742"),goldEdge,alert);
+  g.Pop();
+ }
+
+ // Draw in the original coordinate system even when a hat extends above the bitmap.
+ sealed class PetImage : Image {
+  readonly Band band;
+  public PetImage(Band owner) { band=owner; }
+  protected override Size ArrangeOverride(Size size) {
+   if (Source==band.frame && !band.wide) return size;
+   return base.ArrangeOverride(size);
+  }
+  protected override void OnRender(DrawingContext g) {
+   int r=band.id;
+   if (band.walking) { g.DrawDrawing(band.walkDrawing); return; }
+   if (Source==band.frame && !band.relaying && !band.wide) {
+    g.PushTransform(new ScaleTransform(Width/N,Width/N));
+    g.DrawDrawing(band.live);
+    g.Pop();
+    return;
+   }
+   base.OnRender(g);
+   if (Source==null) return;
+   g.PushTransform(new ScaleTransform(Width/1024,Height/1280));
+   if (Source==band.sleepArt[r]) band.DrawAccessory(g,r,false,true,true);
+   if (Source==band.liftArt[r] && band.poutShown) {
+    g.PushTransform(new TranslateTransform(32,-5));
+    band.DrawExpression(g,r,sitEyeOverlays[r],Emote.Pout,false,false);
+    g.Pop();
+   }
+   g.Pop();
+  }
+ }
+}
 

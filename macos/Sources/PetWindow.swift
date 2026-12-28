@@ -25,11 +25,12 @@ final class SnapPreviewWindow:PetWindow {
 }
 class Canvas:NSView {
     override var isFlipped:Bool { true }
+    var accessory = AccessoryMode.none, mood = Emote.none
     var useAlt = false
     var id = 0, mode = DockMode.free
     func drawRole(_ g:CGContext,_ r:CGRect,_ elapsed:CGFloat = 10,_ angle:CGFloat = 0,_ blink:CGFloat = 0,_ direction:CGFloat = 1,_ kick:CGFloat = 0) {
         if mode == .free || mode == .taskbar {
-            g.renderRoleFrame(id,sit:mode == .taskbar,rect:r,elapsed:elapsed,angle:angle,blink:blink,direction:direction,useAlt:useAlt,legSwing:kick)
+            g.renderRoleFrame(id,sit:mode == .taskbar,rect:r,elapsed:elapsed,angle:angle,blink:blink,direction:direction,useAlt:useAlt,legSwing:kick,accessory:accessory,mood:mood)
         } else {
             g.layer {
                 g.turn(0.22*angle,r.midX,r.midY)
@@ -69,7 +70,21 @@ final class PetCanvas:Canvas {
     unowned let app:AppController
     let panel = PetWindow()
     var padding:CGFloat = 60, beat:CGFloat = -10, pat:CGFloat = -10, eat:CGFloat = -10, lastInteract:CGFloat = 0
+    var expression = Emote.none
+    var expressionEnd:CGFloat = -10, flash:CGFloat = -10, lean:CGFloat = -10, confetti:CGFloat = -10
+    var snack = "", fed:CGFloat = -10, dizzyEnd:CGFloat = -10, shake:CGFloat = -10
+    var pats = [CGFloat](), circles = Circles(), pointerX = CGFloat.infinity
+    var pouted = false, overHead = false
+    var nextWalk = CGFloat.random(in:55...95), stroll:Stroll?
     var seatIndex = 0
+    var interactionRect:CGRect {
+        var rect = panel.frame.insetBy(dx:padding,dy:padding)
+        if stroll != nil {
+            rect.origin.y = rect.maxY-rect.height*845/1280
+            rect.size.height = app.settings.side*1.22
+        }
+        return rect
+    }
     private var kickStart:CGFloat = -10, habitStart:CGFloat = -10
     private var nextKick = CGFloat.random(in:14...26), nextHabit = CGFloat.random(in:18...34)
     var idle:Bool {
@@ -156,8 +171,8 @@ final class PetCanvas:Canvas {
     var down:CGPoint?, pressed:CGFloat = 0, lifting = false, hover = false
     var angle:CGFloat = 0, velocity:CGFloat = 0, lastX:CGFloat = 0, direction:CGFloat = 1
     var failed = false, rejected = false
-    var sleeping:Bool { !lifting && !hover && app.relay == nil && (app.forceSleep || app.time - lastInteract >= 300) }
-    func wake() { lastInteract = app.time; app.forceSleep = false }
+    var sleeping:Bool { !lifting && !hover && app.relay == nil && (app.forceSleep || app.time - lastInteract >= (app.companion.night ? 150:300)) }
+    func wake() { cancelWalk(); lastInteract = app.time; app.forceSleep = false }
     init(_ controller:AppController) {
         app = controller
         super.init(frame:.zero)
@@ -197,9 +212,9 @@ final class PetCanvas:Canvas {
             let p = NSEvent.mouseLocation
             let landing = predictSnap(p,app.area(p),app.settings.side)
             app.drop(self,p,landing.mode)
-        } else { wake(); pat = app.time; app.synth.play(id) }
+        } else { headPat(); app.synth.play(id) }
     }
-    override func rightMouseDown(with event:NSEvent) { app.choose() }
+    override func rightMouseDown(with event:NSEvent) { cancelWalk(); app.choose() }
     override func scrollWheel(with event:NSEvent) {
         if event.scrollingDeltaY != 0 { app.resize(event.scrollingDeltaY > 0 ? 5 : -5) }
     }
@@ -226,8 +241,22 @@ final class PetCanvas:Canvas {
         let g = NSGraphicsContext.current!.cgContext
         g.clear(bounds)
         let r = bounds.insetBy(dx:padding,dy:padding), t = app.time
+        accessory = app.companion.accessory
+        mood = t < expressionEnd ? expression : .none
         if lifting {
-            g.turn(angle,r.midX,r.minY+r.height*0.13); g.sprite("lift\(id)",r); return
+            g.turn(angle,r.midX,r.minY+r.height*0.13)
+            g.sprite("lift\(id)",r)
+            if pouted {
+                g.translateBy(x:r.minX,y:r.minY)
+                g.scaleBy(x:r.width/1024,y:r.height/1280)
+                g.translateBy(x:32,y:-5)
+                g.expressionArt(id,.pout,sit:true,alt:false)
+            }
+            return
+        }
+        if let walk = stroll {
+            g.drawStroll(id,walk,t,rect:r,side:app.settings.side)
+            return
         }
         if let relay = app.relay {
             let age = t-relay.start, area = app.area(CGPoint(x:panel.frame.midX,y:panel.frame.midY))
@@ -247,7 +276,7 @@ final class PetCanvas:Canvas {
             g.layer {
                 g.turn((mode == .free ? 4.0 : 1.8) + 1.4*sin(t*0.85 + CGFloat(id)), r.midX, pivot)
                 g.translateBy(x:0,y:pivot); g.scaleBy(x:1-0.01*slow,y:1+0.014*slow); g.translateBy(x:0,y:-pivot)
-                if mode == .taskbar { g.sprite("sleep\(id)", r) }
+                if mode == .taskbar { g.drawSleep(id,r,accessory) }
                 else { drawRole(g, r, 10, 0, 1.0, 1) }
             }
             for k in 0..<3 {
@@ -264,9 +293,16 @@ final class PetCanvas:Canvas {
             }
             return
         }
-        let pose = idlePose(r)
+        var pose = idlePose(r)
+        if app.companion.tired { pose.lids = max(0.64,pose.lids); pose.dip += 6 }
+        pose.tilt += 7*sin(CGFloat.pi*unit((t-lean)/1.4))
+        if t < dizzyEnd { pose.tilt += 12*sin(t*11) }
+        if t-shake < 0.85 { pose.tilt += 9*sin(t*18)*(1-(t-shake)/0.85) }
+        let stretch = sin(CGFloat.pi*unit((t-app.companion.stretch)/2))
+        let snackAge = t-fed
         let blink = max(1-smooth((happy-0.48)/0.2),1-abs((t+CGFloat(id)).truncatingRemainder(dividingBy:4)-0.13)/0.13)
-        let chew = e < 1.25 && e > 0.35 ? abs(sin((e-0.35)*CGFloat.pi/0.3)):0
+        let eating = e < 1.25 && e > 0.35 ? abs(sin((e-0.35)*CGFloat.pi/0.3)):0
+        let chew = snackAge > 0.55 && snackAge < 1.8 ? abs(sin((snackAge-0.55)*10)):eating
         let cheerAge = app.celebrationAge ?? (t-app.cheer)
         let jump:CGFloat = cheerAge < 0.6 ? 22*abs(sin(cheerAge*CGFloat.pi/0.3)):0
         g.layer {
@@ -277,11 +313,32 @@ final class PetCanvas:Canvas {
             g.translateBy(x:r.midX,y:0)
             g.scaleBy(x:pose.stretch,y:1)
             g.translateBy(x:-r.midX,y:0)
-            g.translateBy(x:0,y:pivot); g.scaleBy(x:1,y:1+0.009*sin(t*3)-0.05*chew); g.translateBy(x:0,y:-pivot)
+            g.translateBy(x:0,y:pivot); g.scaleBy(x:1,y:1+0.09*stretch+0.009*sin(t*3)-0.05*chew); g.translateBy(x:0,y:-pivot)
             let swing = direction*(-13.5+28*smooth(age/0.105))*(1-smooth((age-0.42)/0.4))
             let elapsed = pose.strum ?? (hover ? 0.15:age)
             let strum = pose.strum == nil ? swing : 8*sin(elapsed*9)*(1-smooth((elapsed-0.45)/0.38))
             drawRole(g,r,elapsed,strum,max(blink,pose.lids),direction,pose.kick)
+        }
+        if t < dizzyEnd {
+            label("💫",r.midX+cos(t*7)*r.width*0.32,r.minY+sin(t*7)*14,27,false)
+        }
+        if t-flash < 0.28 {
+            g.setFillColor(NSColor.white.withAlphaComponent(0.8*(1-(t-flash)/0.28)).cgColor)
+            g.fillEllipse(in:r)
+        }
+        if snackAge < 0.55 {
+            let u = unit(snackAge/0.55)
+            let y = r.minY+r.height*(0.48-0.16*u)-sin(u*CGFloat.pi)*r.width*0.47
+            label(snack,r.midX+r.width*0.68*(1-u),y,34-20*u,false)
+        }
+        if t-confetti < 1.8 {
+            let u = (t-confetti)/1.8
+            for i in 0..<24 {
+                let x = r.midX+sin(CGFloat(i)*2.4)*r.width*0.66*u
+                let y = r.minY+r.height*(0.25+u*u)-sin(u*CGFloat.pi)*CGFloat(45+i%6*12)
+                g.paint(colors[i%6])
+                g.fill(CGRect(x:x,y:y,width:5,height:8))
+            }
         }
         if hover { label("张嘴接住～ 松手进废纸篓",r.midX,top) }
         if happy < 0.75 { label("♥",r.midX,top-32*happy,24,false) }
@@ -333,14 +390,18 @@ final class TimerBadge:Canvas {
     private var text = "", rest = false
     private var desiredWidth:CGFloat = 94
     func hide() { if panel.isVisible { panel.orderOut(nil) } }
-    func show(_ title:String, rest isRest:Bool, above pet:PetCanvas) {
+    var dismiss:(()->Void)?
+    override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
+    override func mouseDown(with event:NSEvent) { dismiss?() }
+    func show(_ title:String, rest isRest:Bool, above pet:PetCanvas,offset:CGFloat = 0) {
         guard let screen = pet.panel.screen else { hide(); return }
         if panel.contentView !== self {
             panel.contentView = self
             panel.ignoresMouseEvents = true
         }
+        panel.ignoresMouseEvents = dismiss == nil
         let area = screen.visibleFrame.insetBy(dx:4,dy:4)
-        let anchor = pet.panel.frame.insetBy(dx:pet.padding,dy:pet.padding)
+        let anchor = pet.interactionRect
         if title != text || rest != isRest {
             text = title
             rest = isRest
@@ -351,7 +412,8 @@ final class TimerBadge:Canvas {
         }
         let width = min(area.width,desiredWidth)
         let x = min(area.maxX-width,max(area.minX,anchor.midX-width/2))
-        let y = min(area.maxY-32,max(area.minY,anchor.maxY+3))
+        let base = min(area.maxY-32,max(area.minY,anchor.maxY+max(3,anchor.height*0.09)))
+        let y = base+offset > area.maxY-32 ? max(area.minY,base-offset) : base+offset
         panel.place(CGRect(x:x,y:y,width:width,height:32),padding:0)
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
