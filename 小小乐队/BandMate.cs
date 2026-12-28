@@ -9,6 +9,7 @@ using System.Windows.Media.Imaging;
 
 partial class Band {
  sealed class Seat {
+  public readonly IdleMotion idle = new IdleMotion();
   public int id;
   public double cx, phase;
   public double strumAt = -5, fromAngle, goalAngle, angle;
@@ -101,6 +102,7 @@ partial class Band {
   int next = NormalizeCount(count);
   bool wasMulti = ensembleCount > 1;
   ensembleCount = next;
+  pairAt = -10; nextPair = 0;
   ensembleNoteCursor = 0;
   foodSeat = null;
   draggingEnsemble = false;
@@ -254,6 +256,27 @@ partial class Band {
   return natural;
  }
 
+ double nextPair, pairAt = -10;
+ int pairSeat;
+ bool wave = true;
+ void UpdatePair(double t) {
+  if (!IdleAllowed || t - lastInteract <= 4) { pairAt = -10; return; }
+  if (nextPair == 0) nextPair = lastInteract + 32 + random.NextDouble() * 18;
+  if (t >= nextPair) {
+   nextPair = t + 32 + random.NextDouble() * 18;
+   pairAt = t;
+   wave = !wave;
+   pairSeat = random.Next(ensembleCount - 1);
+  }
+  if (t - pairAt < (wave ? .75 + .14 * (ensembleCount - 1) : 1.8)) idleAnimating = true;
+ }
+
+ static void DrawPairHeart(DrawingContext g, double center, double top, double progress) {
+  g.PushOpacity(Math.Sin(progress * Math.PI));
+  g.DrawText(heartGlyph, new Point(center - heartGlyph.Width / 2, top - progress * 26));
+  g.Pop();
+ }
+
  void RenderEnsemble(double t, double dt, double curWinX, double curWinY) {
   if (ensembleArt == null || seats.Count == 0) return;
   EnsureEnsembleGlyphs();
@@ -262,6 +285,7 @@ partial class Band {
   double follow = dt > 0 ? 1 - Math.Exp(-dt * 12) : 1;
   bool anyNear = false;
   bool sleepingNow = Sleeping;
+  UpdatePair(t);
   double bite = Chew(t);
 
   if (hasCursor && !through && !sleepingNow) {
@@ -299,6 +323,8 @@ partial class Band {
    g.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, Width, Height));
    for (int i = 0; i < seats.Count; i++) {
     Seat s = seats[i];
+    bool alt = UseAltSit(s.id, WantRight(i, ensembleCount));
+    UpdateIdle(s.idle, s, t, alt);
     if (dt > 0) {
      s.heat = Math.Max(0, s.heat - dt * 1.25);
      double singTarget = (s.id != 0 && s.id != 2 && t < s.singUntil) ? 1.0 : 0.0;
@@ -306,7 +332,7 @@ partial class Band {
      s.singEnv += (singTarget - s.singEnv) * (1 - Math.Exp(-dt * singRate));
      if (s.singEnv < 0.002 && singTarget == 0) s.singEnv = 0;
      if (s.id == 2) {
-      if (t - s.bellowsAt > 0.42) s.bellowsTarget = 0;
+      if (t - s.bellowsAt > 0.42) s.bellowsTarget = s.idle.pull ? .45 : 0;
       double bRate = s.bellowsTarget == 0 ? 6.5 : 15.5;
       s.bellowsPos += (s.bellowsTarget - s.bellowsPos) * (1 - Math.Exp(-dt * bRate));
       if (Math.Abs(s.bellowsPos) < 0.003 && s.bellowsTarget == 0) s.bellowsPos = 0;
@@ -363,6 +389,20 @@ partial class Band {
     double sy = 1.0 + 0.012 * br - s.bounceScale * 0.018;
     double dxSway = s.x * side * 0.024;
     double dyLift = -side * 0.0045 * Math.Max(0, s.altitude);
+    rot += s.idle.lean;
+    sy += s.idle.stretch;
+    blink = Math.Max(blink, s.idle.lids);
+    double interaction = t - pairAt;
+    if (wave) {
+     double u = (interaction - .14 * i) / .75;
+     if (u >= 0 && u < 1) {
+      double bounce = Math.Pow(Math.Sin(Math.PI * u), 2);
+      rot += 4 * bounce;
+      dyLift -= side * .0045 * 8 * bounce;
+     }
+    } else if (interaction >= 0 && interaction < 1.8 && (i == pairSeat || i == pairSeat + 1)) {
+     rot += (i == pairSeat ? 5 : -5) * Math.Sin(Math.PI * interaction / 1.8);
+    }
     bool isFoodTarget = (foodSeat == s);
     if (fileHover && isFoodTarget) {
      double hop = Math.Abs(Math.Sin(t * 8));
@@ -381,7 +421,7 @@ partial class Band {
     g.PushTransform(new ScaleTransform(sx, sy));
     g.PushTransform(new TranslateTransform(-w / 2, -h * 845.0 / 1280.0));
     g.PushTransform(new ScaleTransform(w / N, h / (N * 1.25)));
-    RenderRoleFrame(g, s.id, true, elapsed, s.angle, s.bellowsPos, s.singEnv, mouth, blink);
+    RenderRoleFrame(g, s.id, true, elapsed, s.angle, s.bellowsPos, s.singEnv, mouth, blink, alt, s.idle.swing, t);
     g.Pop(); g.Pop(); g.Pop(); g.Pop(); g.Pop();
 
     if (fTouch >= 0 && fTouch < 0.85) {
@@ -392,6 +432,8 @@ partial class Band {
      g.Pop();
     }
    }
+   if (!wave && t >= pairAt && t - pairAt < 1.8)
+    DrawPairHeart(g, (seats[pairSeat].cx + seats[pairSeat+1].cx) / 2, SeatY - h * .46, (t - pairAt) / 1.8);
   }
  }
 
@@ -409,6 +451,56 @@ partial class Band {
   return new Border { Background = Ink("#F6F0FC"), CornerRadius = new CornerRadius(11), Child = row, Margin = new Thickness(0, 5, 0, 0) };
  }
 
+ void CheckFacingAndIdle() {
+  for (int r = 0; r < 6; r++)
+   if (sitBarAlt[r] == null || UseAltSit(r,true) != (r == 1) || UseAltSit(r,false) != (r != 1))
+    throw new Exception("Facing art " + r);
+  facingMode = FacingMode.Right;
+  Save();
+  string[] lines = File.ReadAllLines(prefs);
+  if (lines.Length != 11 || lines[8] != "2" || ReadFacing(lines) != FacingMode.Right)
+   throw new Exception("Facing save");
+  Array.Resize(ref lines, 8);
+  File.WriteAllLines(prefs, lines);
+  facingMode = ReadFacing(File.ReadAllLines(prefs));
+  if (facingMode != FacingMode.Smart) throw new Exception("Legacy facing");
+  Save();
+  if (Math.Abs(LegSwing(.5) - 1) > .001 || HabitBlink(.1) < .99) throw new Exception("Idle");
+  var probe = new IdleMotion { nextLeg = 500, nextHabit = 500 };
+  UpdateIdle(probe, null, lastInteract + 242.6, false);
+  if (Math.Abs(probe.lids - .72) > .001 || Math.Abs(probe.lean - 8.5) > .001 || !idleAnimating)
+   throw new Exception("Drowsy drop");
+  UpdateIdle(probe, null, lastInteract + 242.82, false);
+  if (probe.lids > .001 || Math.Abs(probe.lean + 2) > .001) throw new Exception("Drowsy snap");
+  idleAnimating = false;
+  EnsureEnsembleGlyphs();
+  var sheet = new DrawingVisual();
+  using (var g = sheet.RenderOpen()) {
+   g.DrawRectangle(Ink("#DAE6FA"), null, new Rect(0,0,1600,720));
+   for (int row = 0; row < 2; row++) {
+    double baseline = 245 + 360 * row;
+    g.DrawRectangle(Ink("#303445"), null, new Rect(0,baseline,1600,115));
+    for (int i = 0; i < 6; i++) {
+     int r = row == 0 ? defaultOrder[i] : i;
+     bool right = WantRight(i,6);
+     if (right != (i < 3)) throw new Exception("Smart seats");
+     g.PushTransform(new TranslateTransform(150 + 260*i, baseline));
+     g.PushTransform(new RotateTransform(row == 0 && i == 2 ? 5 : row == 0 && i == 3 ? -5 : 0));
+     g.PushTransform(new TranslateTransform(-134,-268*845.0/1024));
+     g.PushTransform(new ScaleTransform(268.0/N,268.0/N));
+     RenderRoleFrame(g,r,true,1,0,0,0,0,row,row == 1 || UseAltSit(r,right),row == 0 ? .85 : 0);
+     g.Pop(); g.Pop(); g.Pop(); g.Pop();
+    }
+   }
+   DrawPairHeart(g,800,85,.5);
+  }
+  var bmp = new RenderTargetBitmap(1600,720,96,96,PixelFormats.Pbgra32);
+  bmp.Render(sheet);
+  var enc = new PngBitmapEncoder();
+  enc.Frames.Add(BitmapFrame.Create(bmp));
+  using (var file = File.Create("facing_idle_check.png")) enc.Save(file);
+ }
+
  void CheckEnsemble() {
   SetEnsemble(6);
   Rect work = DockWork();
@@ -422,7 +514,7 @@ partial class Band {
    lastX = cx;
   }
   string[] lines = File.ReadAllLines(prefs);
-  if (lines.Length != 8 || ReadCount(lines) != 6) throw new Exception("Group save");
+  if (lines.Length != 11 || ReadCount(lines) != 6) throw new Exception("Group save");
   Array.Resize(ref lines, 7);
   File.WriteAllLines(prefs, lines);
   if (ReadCount(File.ReadAllLines(prefs)) != 1) throw new Exception("Legacy settings");

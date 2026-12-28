@@ -14,22 +14,28 @@ class PetWindow:NSPanel {
     override func constrainFrameRect(_ frameRect:NSRect,to screen:NSScreen?) -> NSRect { frameRect }
 }
 final class SnapPreviewWindow:PetWindow {
-    func show(_ landing:Landing,_ id:Int) {
+    func show(_ landing:Landing,_ id:Int,_ alt:Bool) {
         if landing.mode == .free { orderOut(nil); return }
         ignoresMouseEvents = true
         let view = contentView as? PreviewCanvas ?? PreviewCanvas(frame:.zero)
         if contentView !== view { contentView = view }
-        view.mode = landing.mode; view.id = id
+        view.useAlt = alt; view.mode = landing.mode; view.id = id
         place(landing.rect,padding:50); orderFrontRegardless(); view.needsDisplay = true
     }
 }
 class Canvas:NSView {
     override var isFlipped:Bool { true }
+    var useAlt = false
     var id = 0, mode = DockMode.free
-    func drawRole(_ g:CGContext,_ r:CGRect,_ elapsed:CGFloat = 10,_ angle:CGFloat = 0,_ blink:CGFloat = 0,_ direction:CGFloat = 1) {
+    func drawRole(_ g:CGContext,_ r:CGRect,_ elapsed:CGFloat = 10,_ angle:CGFloat = 0,_ blink:CGFloat = 0,_ direction:CGFloat = 1,_ kick:CGFloat = 0) {
         if mode == .free || mode == .taskbar {
-            g.renderRoleFrame(id,sit:mode == .taskbar,rect:r,elapsed:elapsed,angle:angle,blink:blink,direction:direction)
-        } else { g.sprite(mode.rawValue.lowercased()+String(id),r) }
+            g.renderRoleFrame(id,sit:mode == .taskbar,rect:r,elapsed:elapsed,angle:angle,blink:blink,direction:direction,useAlt:useAlt,legSwing:kick)
+        } else {
+            g.layer {
+                g.turn(0.22*angle,r.midX,r.midY)
+                g.sprite(mode.rawValue.lowercased()+String(id),r)
+            }
+        }
     }
     func label(_ text:String,_ x:CGFloat,_ y:CGFloat,_ size:CGFloat = 14,_ bubble:Bool = true) {
         let a = NSAttributedString(string:text,attributes:[.font:NSFont.boldSystemFont(ofSize:size),
@@ -63,6 +69,89 @@ final class PetCanvas:Canvas {
     unowned let app:AppController
     let panel = PetWindow()
     var padding:CGFloat = 60, beat:CGFloat = -10, pat:CGFloat = -10, eat:CGFloat = -10, lastInteract:CGFloat = 0
+    var seatIndex = 0
+    private var kickStart:CGFloat = -10, habitStart:CGFloat = -10
+    private var nextKick = CGFloat.random(in:14...26), nextHabit = CGFloat.random(in:18...34)
+    var idle:Bool {
+        !sleeping && !lifting && !hover && down == nil && app.relay == nil &&
+        app.time-max(beat,pat,eat,app.cheer) > 1.8
+    }
+    func updateIdle() {
+        let t = app.time
+        guard idle else {
+            kickStart = -10
+            habitStart = -10
+            if nextKick <= t { nextKick = t + CGFloat.random(in:14...26) }
+            if nextHabit <= t { nextHabit = t + CGFloat.random(in:18...34) }
+            return
+        }
+        if mode == .taskbar && t >= nextKick {
+            kickStart = t
+            nextKick = t + CGFloat.random(in:14...26)
+        }
+        if t >= nextHabit {
+            habitStart = t
+            nextHabit = t + CGFloat.random(in:18...34)
+        }
+    }
+
+    private struct Pose {
+        var tilt:CGFloat = 0, dip:CGFloat = 0, lids:CGFloat = 0, kick:CGFloat = 0
+        var stretch:CGFloat = 1, strum:CGFloat?
+    }
+    private func idlePose(_ r:CGRect) -> Pose {
+        var pose = Pose()
+        guard idle else { return pose }
+        let t = app.time, age = t-lastInteract
+        let u = unit((t-kickStart)/2.6)
+        pose.kick = sin(u * CGFloat.pi)*sin(u * CGFloat.pi * 5)
+        let social = t-app.interactionStart
+        if app.settings.ensembleCount > 1 && social < 2.4 {
+            if let left = app.pairSeat {
+                if seatIndex == left || seatIndex == left+1 {
+                    let lean = sin(CGFloat.pi*unit(social/2))
+                    let sign:CGFloat = seatIndex == left ? 1 : -1
+                    pose.tilt = sign*7*lean
+                    if lean > 0.01 {
+                        label(sign > 0 ? "♥":"✦",r.midX+sign*r.width*0.31,r.minY-22*lean,22*lean,false)
+                    }
+                    return pose
+                }
+            } else {
+                let wave = sin(CGFloat.pi*unit((social-CGFloat(seatIndex)*0.21)/0.8))
+                pose.tilt = 6*wave
+                pose.dip = 9*wave
+                return pose
+            }
+        }
+        if age >= 240 {
+            let phase = (age-240).truncatingRemainder(dividingBy:10)
+            let heavy = smooth(phase/6)*(1-smooth((phase-7)/0.32))
+            let jerk = smooth((phase-7)/0.32)*(1-smooth((phase-7.32)/0.65))
+            pose.lids = heavy
+            pose.tilt = 8.5*heavy-2*jerk
+            pose.dip = 7*heavy-3*jerk
+            return pose
+        }
+        let h = t-habitStart
+        guard h < 2 else { return pose }
+        let ease = sin(h * CGFloat.pi / 2)
+        switch id {
+        case 0:
+            pose.tilt = 3*sin(h * CGFloat.pi)*ease
+            if h < 1.4 { pose.strum = h*0.6 }
+        case 1:
+            let nod = sin(CGFloat.pi*unit(h/0.58)) + sin(CGFloat.pi*unit((h-0.69)/0.58))
+            pose.tilt = 4*nod
+            pose.dip = 6*nod
+        case 2:
+            pose.stretch += 0.038*ease
+        default:
+            pose.tilt = (id == 4 ? -6:6)*ease
+            pose.lids = max(0,1-min(abs(h-0.76),abs(h-1.08))/0.13)
+        }
+        return pose
+    }
     var notes = [CGFloat]()
     var down:CGPoint?, pressed:CGFloat = 0, lifting = false, hover = false
     var angle:CGFloat = 0, velocity:CGFloat = 0, lastX:CGFloat = 0, direction:CGFloat = 1
@@ -96,7 +185,8 @@ final class PetCanvas:Canvas {
         angle = min(28,max(-28,angle+velocity*dt)); lastX = p.x
         padding = max(s, lh * 0.5)
         panel.place(CGRect(x:p.x-lw/2,y:p.y-0.87*lh,width:lw,height:lh),padding:padding)
-        app.preview.show(predictSnap(p,app.area(p),s),id)
+        let landing = predictSnap(p,app.area(p),s)
+        app.preview.show(landing,id,app.alternate(self,at:landing.rect))
     }
     override func mouseUp(with event:NSEvent) {
         guard down != nil else { return }
@@ -174,21 +264,39 @@ final class PetCanvas:Canvas {
             }
             return
         }
+        let pose = idlePose(r)
         let blink = max(1-smooth((happy-0.48)/0.2),1-abs((t+CGFloat(id)).truncatingRemainder(dividingBy:4)-0.13)/0.13)
         let chew = e < 1.25 && e > 0.35 ? abs(sin((e-0.35)*CGFloat.pi/0.3)):0
-        let jump = t-app.cheer < 0.6 ? 22*abs(sin((t-app.cheer)*CGFloat.pi/0.3)):0
+        let cheerAge = app.celebrationAge ?? (t-app.cheer)
+        let jump:CGFloat = cheerAge < 0.6 ? 22*abs(sin(cheerAge*CGFloat.pi/0.3)):0
         g.layer {
             let tilt = (NSEvent.mouseLocation.x-panel.frame.midX)/240
             let pivot = mode == .taskbar ? r.minY+r.height*845/1280:r.midY
-            g.translateBy(x:0,y:chew*5-jump-(hover ? 6*abs(sin(t*9)):0))
-            g.turn(max(-3,min(3,tilt)),r.midX,pivot)
+            g.translateBy(x:0,y:pose.dip+chew*5-jump-(hover ? 6*abs(sin(t*9)):0))
+            g.turn(max(-3,min(3,tilt))+pose.tilt,r.midX,pivot)
+            g.translateBy(x:r.midX,y:0)
+            g.scaleBy(x:pose.stretch,y:1)
+            g.translateBy(x:-r.midX,y:0)
             g.translateBy(x:0,y:pivot); g.scaleBy(x:1,y:1+0.009*sin(t*3)-0.05*chew); g.translateBy(x:0,y:-pivot)
             let swing = direction*(-13.5+28*smooth(age/0.105))*(1-smooth((age-0.42)/0.4))
-            drawRole(g,r,hover ? 0.15:age,swing,blink,direction)
+            let elapsed = pose.strum ?? (hover ? 0.15:age)
+            let strum = pose.strum == nil ? swing : 8*sin(elapsed*9)*(1-smooth((elapsed-0.45)/0.38))
+            drawRole(g,r,elapsed,strum,max(blink,pose.lids),direction,pose.kick)
         }
         if hover { label("张嘴接住～ 松手进废纸篓",r.midX,top) }
         if happy < 0.75 { label("♥",r.midX,top-32*happy,24,false) }
-        for n in notes {
+        if let celebration = app.celebrationAge {
+            for i in 0..<3 {
+                let u = celebration-CGFloat(i)*0.12
+                guard u >= 0 && u < 1 else { continue }
+                let tint = ink(colors[(id+i)%colors.count]).withAlphaComponent(1-u*u)
+                let note = NSAttributedString(string:i == 1 ? "♫":"♪",attributes:[
+                    .foregroundColor:tint,.font:NSFont.boldSystemFont(ofSize:22)])
+                let x = r.midX-8 + CGFloat(i-1)*(18+42*u)
+                note.draw(at:CGPoint(x:x,y:r.minY+26-100*u))
+            }
+        }
+        for n in notes where n <= t {
             let u = t-n
             label(Int(n*10)%2 == 0 ? "♪":"♫",r.midX+sin(n*13)*40,r.midY-100*u,24,false)
         }
@@ -204,5 +312,51 @@ final class PetCanvas:Canvas {
                 }
             }
         }
+    }
+}
+
+@MainActor func drawPomoBadge(_ text:String, rest:Bool, in rect:CGRect) {
+    let font = NSFont.monospacedDigitSystemFont(ofSize:13,weight:.semibold)
+    let title = NSAttributedString(string:text,attributes:[
+        .font:font, .foregroundColor:ink(rest ? "#16584B":"#922F33")])
+    let size = title.size()
+    let pill = NSBezierPath(roundedRect:rect.insetBy(dx:1,dy:1),xRadius:15,yRadius:15)
+    ink(rest ? "#CAF5E7":"#FFE0DA").setFill()
+    pill.fill()
+    ink(rest ? "#63C8AF":"#FF9181").setStroke()
+    pill.stroke()
+    title.draw(at:CGPoint(x:rect.midX-size.width/2,y:rect.midY-size.height/2))
+}
+
+final class TimerBadge:Canvas {
+    private let panel = PetWindow()
+    private var text = "", rest = false
+    private var desiredWidth:CGFloat = 94
+    func hide() { if panel.isVisible { panel.orderOut(nil) } }
+    func show(_ title:String, rest isRest:Bool, above pet:PetCanvas) {
+        guard let screen = pet.panel.screen else { hide(); return }
+        if panel.contentView !== self {
+            panel.contentView = self
+            panel.ignoresMouseEvents = true
+        }
+        let area = screen.visibleFrame.insetBy(dx:4,dy:4)
+        let anchor = pet.panel.frame.insetBy(dx:pet.padding,dy:pet.padding)
+        if title != text || rest != isRest {
+            text = title
+            rest = isRest
+            let font = NSFont.monospacedDigitSystemFont(ofSize:13,weight:.semibold)
+            let measured = (title as NSString).size(withAttributes:[.font:font]).width
+            desiredWidth = max(94,ceil(measured)+28)
+            needsDisplay = true
+        }
+        let width = min(area.width,desiredWidth)
+        let x = min(area.maxX-width,max(area.minX,anchor.midX-width/2))
+        let y = min(area.maxY-32,max(area.minY,anchor.maxY+3))
+        panel.place(CGRect(x:x,y:y,width:width,height:32),padding:0)
+        if !panel.isVisible { panel.orderFrontRegardless() }
+    }
+    override func draw(_ dirtyRect:NSRect) {
+        NSGraphicsContext.current?.cgContext.clear(bounds)
+        drawPomoBadge(text,rest:rest,in:bounds)
     }
 }

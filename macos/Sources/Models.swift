@@ -21,9 +21,37 @@ enum DockMode: String, Codable, CaseIterable {
         }
     }
 }
+enum FacingMode: Int, Codable, CaseIterable {
+    case smart = 0, left = 1, right = 2
+    var label:String { ["智能朝向","朝左","朝右"][rawValue] }
+    func facesRight(seat:Int, count:Int, midX:CGFloat, screenMidX:CGFloat) -> Bool {
+        if self != .smart { return self == .right }
+        return count > 1 ? seat < count / 2 : midX < screenMidX
+    }
+}
+
 struct BandSettings: Codable {
     var current = 0, side: CGFloat = 180, sound = true, order = defaultOrder
     var dockMode = DockMode.taskbar, ensembleCount = 1, point: CGPoint?
+    var facingMode: FacingMode = .smart
+    var musicReact: Bool = false
+    var dndAuto: Bool = true
+
+    init() {}
+    init(from decoder:Decoder) throws {
+        let c = try decoder.container(keyedBy:CodingKeys.self)
+        current = try c.decodeIfPresent(Int.self, forKey:.current) ?? current
+        side = try c.decodeIfPresent(CGFloat.self, forKey:.side) ?? side
+        sound = try c.decodeIfPresent(Bool.self, forKey:.sound) ?? sound
+        order = try c.decodeIfPresent([Int].self, forKey:.order) ?? order
+        dockMode = try c.decodeIfPresent(DockMode.self, forKey:.dockMode) ?? dockMode
+        ensembleCount = try c.decodeIfPresent(Int.self, forKey:.ensembleCount) ?? ensembleCount
+        facingMode = try c.decodeIfPresent(FacingMode.self, forKey:.facingMode) ?? facingMode
+        musicReact = try c.decodeIfPresent(Bool.self, forKey:.musicReact) ?? musicReact
+        dndAuto = try c.decodeIfPresent(Bool.self, forKey:.dndAuto) ?? dndAuto
+        point = try c.decodeIfPresent(CGPoint.self, forKey:.point)
+    }
+
     func save(_ db: UserDefaults = .standard) {
         db.set(try? JSONEncoder().encode(self), forKey:"band")
     }
@@ -58,7 +86,7 @@ final class AssetLibrary {
         for i in 0..<6 {
             let file = pets.first { $0.hasPrefix("0\(i+1)-") && $0.hasSuffix(".png") }!
             load("pet\(i)", "音乐桌宠六人组/"+String(file.dropLast(4)))
-            for (key,dir) in ["sitbar":"坐栏","sleep":"打盹","peektop":"顶趴","peekleft":"左趴","peekright":"右趴",
+            for (key,dir) in ["sitbar":"坐栏","sitbaralt":"坐栏反","sleep":"打盹","peektop":"顶趴","peekleft":"左趴","peekright":"右趴",
                               "lift":"拎起","stand":"站姿","side":"侧走","sideb":"侧走B","walk":"接班","look":"回头"] {
                 load(key+String(i),dir+"/\(i)")
             }
@@ -71,6 +99,6 @@ final class AssetLibrary {
     }
     subscript(_ key:String) -> CGImage { cache[key]! }
     func verifyAllLoaded() -> Bool {
-        cache.count == 288 && cache.values.allSatisfy { $0.width > 0 && $0.height > 0 }
+        cache.count == 294 && cache.values.allSatisfy { $0.width > 0 && $0.height > 0 }
     }
 }

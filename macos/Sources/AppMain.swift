@@ -14,7 +14,58 @@ import AppKit
         withExtendedLifetime(controller) { app.run() }
     }
 
-    static func test() throws {
+    @MainActor static func test() throws {
+        _ = NSApplication.shared
+        let legacy = Data(#"{"current":3,"side":155,"sound":false,"dockMode":"taskbar","ensembleCount":2,"order":[5,4,3,2,1,0],"point":[100,200]}"#.utf8)
+        var decoded = try JSONDecoder().decode(BandSettings.self,from:legacy)
+        precondition(decoded.current == 3 && !decoded.sound && decoded.side == 155)
+        precondition(decoded.order.first == 5 && decoded.point == CGPoint(x:100,y:200))
+        precondition(decoded.facingMode == .smart && decoded.dndAuto && !decoded.musicReact)
+        decoded.facingMode = .left
+        decoded.musicReact = true
+        decoded.dndAuto = false
+        let saved = try JSONDecoder().decode(BandSettings.self,from:JSONEncoder().encode(decoded))
+        precondition(saved.facingMode == .left && saved.musicReact && !saved.dndAuto)
+        precondition(FacingMode.allCases.map(\.rawValue) == [0,1,2])
+        for mode in FacingMode.allCases {
+            for x in [CGFloat(99),100,101] {
+                let right = mode.facesRight(seat:0,count:1,midX:x,screenMidX:100)
+                precondition(right == (mode == .right || (mode == .smart && x < 100)))
+            }
+        }
+        for i in 0..<6 {
+            precondition(useAltSit(i,wantRight:true) == (i == 1))
+            precondition(useAltSit(i,wantRight:false) == (i != 1))
+        }
+        let app = AppController()
+        app.synth.enabled = false
+        app.paused = true
+        app.forceSleep = true
+        app.startPomoFocus()
+        let end = app.pomoEndUptime
+        precondition(app.pomoState == .focus && app.pomoRemainingText(now:end-1499) == "24:59")
+        app.tickPomodoro(now:end-0.1)
+        precondition(app.pomoRemainingText(now:end-0.1) == "00:01")
+        app.tickPomodoro(now:end)
+        precondition(app.pomoState == .rest && app.pomoRemainingText(now:end) == "05:00")
+        precondition(!app.forceSleep && app.cheer == app.time && app.pomoBanner != nil)
+        app.tickPomodoro(now:end+5)
+        precondition(app.pomoBanner == nil)
+        app.tickPomodoro(now:end+300)
+        precondition(app.pomoState == .off && app.pomoBanner != nil)
+        app.tickPomodoro(now:end+304.5)
+        precondition(app.pomoBanner == nil)
+        app.startPomoBreak()
+        app.stopPomo()
+        precondition(app.pomoState == .off && app.pomoEndUptime == 0)
+        let screen = CGRect(x:-1440,y:80,width:1440,height:900)
+        let visible = CGRect(x:-1440,y:130,width:1440,height:826)
+        precondition(isFullscreenWindowRect(screen,screenFrame:screen,visibleFrame:visible))
+        precondition(isFullscreenWindowRect(screen,screenFrame:screen,visibleFrame:screen))
+        precondition(!isFullscreenWindowRect(visible,screenFrame:screen,visibleFrame:visible))
+        precondition(!isFullscreenWindowRect(screen.offsetBy(dx:0,dy:-24),screenFrame:screen,visibleFrame:visible))
+        precondition(!isFullscreenWindowRect(screen.insetBy(dx:30,dy:0),screenFrame:screen,visibleFrame:screen))
+
         precondition(AssetLibrary.shared.verifyAllLoaded())
         let suite = "LittleBand.test."+UUID().uuidString
         let db = UserDefaults(suiteName:suite)!
@@ -59,12 +110,17 @@ import AppKit
         stage.translateBy(x:0,y:194); stage.scaleBy(x:1,y:-1)
         let seat = CGRect(x:170,y:90,width:100,height:100)
         for i in 0..<6 {
+            for direction in [CGFloat(-1),1] {
+                stage.renderRoleFrame(i,sit:true,rect:seat,elapsed:0.15,angle:14.5,blink:1,
+                                      direction:direction,useAlt:true,legSwing:direction)
+            }
             stage.renderRoleFrame(i,sit:false,rect:seat,elapsed:0.15,angle:14.5,blink:1)
             for frame in 0...150 {
                 stage.clear(CGRect(x:0,y:0,width:440,height:194))
                 stage.renderRelayFrame(i,(i+1)%6,CGFloat(frame)/30,seat)
             }
         }
+        try facingCheck()
         for mode in ["sitbar","ensemble","sleep"] {
             let width = 1920, height = mode == "sitbar" ? 800 : 420
             let g = CGContext(data:nil,width:width,height:height,bitsPerComponent:8,bytesPerRow:width*4,
@@ -92,5 +148,41 @@ import AppKit
             let name = "macos_\(mode)_check.png"
             try image.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:name))
         }
+    }
+
+    @MainActor private static func facingCheck() throws {
+        let g = CGContext(data:nil,width:1600,height:720,bitsPerComponent:8,bytesPerRow:6400,
+                          space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+        g.translateBy(x:0,y:720)
+        g.scaleBy(x:1,y:-1)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext:g,flipped:true)
+        g.paint("#FFFDFC")
+        g.fill(CGRect(x:0,y:0,width:1600,height:720))
+        g.paint("#F4EAF9")
+        g.fill(CGRect(x:0,y:360,width:1600,height:360))
+        for y in [CGFloat(245),580] {
+            g.paint("#DFD1E9")
+            g.fill(CGRect(x:20,y:y,width:1560,height:5))
+        }
+        for i in 0..<6 {
+            let id = defaultOrder[i]
+            let right = FacingMode.smart.facesRight(seat:i,count:6,midX:0,screenMidX:0)
+            precondition(right == (i < 3))
+            let rect = CGRect(x:30+260*i,y:47,width:240,height:300)
+            g.layer {
+                if i == 2 || i == 3 { g.turn(i == 2 ? 7 : -7,rect.midX,245) }
+                g.renderRoleFrame(id,sit:true,rect:rect,elapsed:10,angle:0,blink:0,
+                                  useAlt:useAltSit(id,wantRight:right),legSwing:i%2 == 0 ? 1 : -1)
+            }
+            g.renderRoleFrame(i,sit:true,rect:rect.offsetBy(dx:0,dy:335),elapsed:10,angle:0,blink:1.0,useAlt:true)
+        }
+        drawPomoBadge("🍅 24:59",rest:false,in:CGRect(x:753,y:10,width:94,height:32))
+        let heart = NSAttributedString(string:"♥",attributes:[.font:NSFont.boldSystemFont(ofSize:30),
+                                                               .foregroundColor:ink("#EF3952")])
+        heart.draw(at:CGPoint(x:800-heart.size().width/2,y:65))
+        let image = NSBitmapImageRep(cgImage:g.makeImage()!)
+        try image.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:"macos_facing_features_check.png"))
     }
 }

@@ -245,7 +245,7 @@ partial class Band {
  // Synthetic plucked string, paired reeds and vowel resonances. No recordings.
  bool sound;
  System.Media.SoundPlayer player = new System.Media.SoundPlayer();
- byte[,][] clips = new byte[6, 5][];
+ byte[,][] clips = new byte[7, 5][];
  int pitch;
  double lastSound = -2;
  readonly object audioLock = new object();
@@ -277,15 +277,17 @@ partial class Band {
      eatClip=m.ToArray();
     }
    }
+   lastSound = clock.Elapsed.TotalSeconds;
+   eatQuietUntil = lastSound + 1.35;
    try { player.Stream=new MemoryStream(eatClip,false); player.Play(); } catch { }
   }
  }
  void Play() { PlayRole(id); }
  void PlayRole(int roleId) {
   double now = clock.Elapsed.TotalSeconds;
-  if (now - lastSound < 0.115) return;
+  if (roleId != Chime && now - lastSound < 0.115) return;
   lastSound = now;
-  int k = (pitch++) % 5;
+  int k = roleId == Chime ? 0 : (pitch++) % 5;
   int curId = roleId;
   if (clips[curId, k] == null) {
    double hz = new double[] { 261.63, 329.63, 392.0, 440.0, 329.63 }[k] * (curId == 5 ? 0.75 : 1.0);
@@ -298,7 +300,8 @@ partial class Band {
      double gain = curId == 0 ? 8200 : curId == 2 ? 6200 : 6400;
      for (int i = 0; i < n; i++) {
       double t = i / 24000.0, a = 6.283185 * hz * t, v = 0;
-      if (curId == 0) v = (Math.Sin(a) + 0.56 * Math.Sin(2 * a) + 0.36 * Math.Sin(3 * a) * Math.Exp(-14 * t)) * Math.Exp(-7.2 * t);
+      if (curId == Chime) v = .64 * Math.Exp(-8*t) * (Math.Sin(3*a) + .36*Math.Sin(4*a));
+      else if (curId == 0) v = (Math.Sin(a) + 0.56 * Math.Sin(2 * a) + 0.36 * Math.Sin(3 * a) * Math.Exp(-14 * t)) * Math.Exp(-7.2 * t);
       else if (curId == 2) v = 0.55 * (Math.Sin(a) + Math.Sin(a * 1.008)) + 0.25 * Math.Sin(3 * a);
       else for (int j = 1; j < 10; j++) {
        double h = hz * j;
@@ -356,7 +359,7 @@ partial class Band {
  }
 
  static Border TraySwitch(string text, bool on, Action click) {
-  var row = TrayButton(text, 274, 34, click, "#00FFFFFF", "#44354F", "#F6F0FC");
+  var row = TrayButton(text, 274, 30, click, "#00FFFFFF", "#44354F", "#F6F0FC");
   var label = (TextBlock)row.Child;
   label.HorizontalAlignment = HorizontalAlignment.Left;
   row.Child = null;
@@ -429,6 +432,19 @@ partial class Band {
   }
   stack.Children.Add(new Border { Background = Ink("#F6F0FC"), CornerRadius = new CornerRadius(11), Child = dock });
   stack.Children.Add(GroupStrip(true));
+  var facingRow = TrayRow(0);
+  string[] facingLabels = { "智能朝向", "朝左", "朝右" };
+  for (int i = 0; i < 3; i++) {
+   FacingMode mode = (FacingMode)i;
+   bool selected = mode == facingMode;
+   facingRow.Children.Add(TrayButton(facingLabels[i], i == 0 ? 100 : 87, 28, delegate {
+    facingMode = mode;
+    Save();
+    RefreshTrayMenu();
+   }, selected ? "#E4D6FF" : "#00FFFFFF", selected ? "#7644BF" : "#44354F"));
+  }
+  stack.Children.Add(new Border { Child = facingRow, Background = Ink("#F6F0FC"),
+   CornerRadius = new CornerRadius(11), Margin = new Thickness(0, 5, 0, 0) });
   var size = Label("尺寸 " + side,12,"#655573");
   size.Width = 84;
   size.TextAlignment = TextAlignment.Center;
@@ -437,6 +453,22 @@ partial class Band {
   sizing.Margin = new Thickness(0,6,0,0);
   stack.Children.Add(sizing);
   stack.Children.Add(TrayDivider());
+  StackPanel timer;
+  if (pomoState == PomoState.Off) {
+   timer = TrayRow(6, TrayButton("🍅 专注 25分钟",168,28,delegate { StartPomoFocus(); }, "#FFF3EE","#B84232","#FFE4D9"),
+    TrayButton("☕ 小休 5分",100,28,delegate { StartPomoBreak(); }, "#EDF8F2","#24734E","#D9F0E4"));
+  } else {
+   bool focus = pomoState == PomoState.Focus;
+   var status = TrayButton(PomoCaption(),196,28,delegate {},focus ? "#FFF3EE" : "#EDF8F2",focus ? "#B84232" : "#24734E");
+   status.IsHitTestVisible = false;
+   pomoTrayLabel = (TextBlock)status.Child;
+   timer = TrayRow(6,status,TrayButton("停止",72,28,StopPomo));
+  }
+  timer.Width = 274;
+  timer.Margin = new Thickness(0,0,0,5);
+  stack.Children.Add(timer);
+  stack.Children.Add(TraySwitch("🎵  听歌跟着演", musicReact, ToggleMusicReact));
+  stack.Children.Add(TraySwitch("🎬  全屏自动勿扰", dndAuto, ToggleDndAuto));
   stack.Children.Add(TraySwitch("🔊  声音开关",sound,delegate {
    sound = !sound; Save(); if (sound) Play(); RefreshTrayMenu();
   }));
@@ -492,7 +524,7 @@ partial class Band {
   trayMenu = w;
   w.Deactivated += delegate { if (w.IsVisible) w.Close(); };
   w.KeyDown += (s,e) => { if (e.Key == Key.Escape) w.Close(); };
-  w.Closed += delegate { trayMenu = null; EnsureAboveTaskbar(); };
+  w.Closed += delegate { trayMenu = null; pomoTrayLabel = null; EnsureAboveTaskbar(); };
   w.Show();
   SetForegroundWindow(new System.Windows.Interop.WindowInteropHelper(w).Handle);
   w.Activate();

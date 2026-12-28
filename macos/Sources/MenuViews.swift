@@ -42,7 +42,32 @@ private struct Controls:View {
                 Spacer()
                 Button("排排坐整齐") { app.align() }.selected(true)
             }
+            Picker("朝向",selection:$app.settings.facingMode) {
+                ForEach(FacingMode.allCases,id:\.self) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }.pickerStyle(.segmented).labelsHidden()
+            HStack {
+                if app.pomoState == .off {
+                    Button("🍅 专注 25分钟") { app.startPomoFocus() }
+                    Spacer()
+                    Button("☕ 小休 5分") { app.startPomoBreak() }
+                } else {
+                    TimelineView(.periodic(from:.now,by:1)) { _ in
+                        let title = app.pomoState == .focus ? "🍅 专注 " : "☕ 小休 "
+                        Text(title + app.pomoRemainingText(now:ProcessInfo.processInfo.systemUptime))
+                            .monospacedDigit()
+                    }
+                    Spacer()
+                    Button("停止") { app.stopPomo() }
+                }
+            }.selected(true)
             Divider()
+            HStack {
+                Toggle("听歌跟着演",isOn:$app.settings.musicReact)
+                Spacer()
+                Toggle("全屏自动勿扰",isOn:$app.settings.dndAuto)
+            }.toggleStyle(.switch).controlSize(.small)
             HStack {
                 Toggle("声音",isOn:$app.settings.sound)
                 Toggle("暂停",isOn:$app.paused)

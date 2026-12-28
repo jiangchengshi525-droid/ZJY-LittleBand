@@ -1,5 +1,17 @@
 import AppKit
 
+let defaultFacesRight = [true, false, true, true, true, true]
+func useAltSit(_ id:Int, wantRight:Bool) -> Bool { wantRight != defaultFacesRight[id] }
+
+private let sitAltEyeOverlays: [[(CGFloat,CGFloat,CGFloat,CGFloat,String)]] = [
+    [(329.62,365.24,14.0,20.0,"#FAD4C4"), (423.08,390.82,17.5,22.0,"#FAD4C5")],
+    [],
+    [(400.69,345.88,14.5,21.0,"#FBD8C5"), (500.79,374.17,17.5,21.5,"#FBD9C8")],
+    [(352.55,370.52,13.5,17.5,"#FAD5C1"), (447.79,395.86,17.0,21.0,"#FBD5C3")],
+    [(370.21,351.32,12.0,21.5,"#FAD0BC"), (444.18,370.77,14.5,17.5,"#FBD7C4")],
+    [(385.21,327.00,15.5,22.5,"#FAD5C9"), (479.19,355.64,18.5,23.0,"#FBD4C7")]
+]
+
 func svg(_ source:String) -> CGPath {
     let tokens = source.replacingOccurrences(of:"([A-Z])",with:" $1 ",options:.regularExpression)
         .split { $0 == " " || $0 == "," }
@@ -51,15 +63,52 @@ extension CGContext {
         clip(using:.evenOdd)
     }
     func paint(_ hex:String) { setFillColor(ink(hex).cgColor) }
-    func renderRoleFrame(_ id:Int, sit:Bool, rect:CGRect, elapsed:CGFloat, angle:CGFloat, blink:CGFloat, direction:CGFloat = 1) {
+    func renderRoleFrame(_ id:Int, sit:Bool, rect:CGRect, elapsed:CGFloat, angle:CGFloat, blink:CGFloat, direction:CGFloat = 1,
+                         useAlt:Bool = false, legSwing:CGFloat = 0) {
         saveGState()
         defer { restoreGState() }
         let box = CGRect(x:0,y:0,width:sit ? 1024 : 1254,height:sit ? 1280 : 1254)
         translateBy(x:rect.minX,y:rect.minY)
         scaleBy(x:rect.width/box.width,y:rect.height/box.height)
-        let key = (sit ? "sitbar":"pet")+String(id)
+        let alt = sit && useAlt
+        let key = (alt ? "sitbaralt" : sit ? "sitbar":"pet")+String(id)
         let move = smooth(elapsed/0.105)*(1-smooth((elapsed-0.23)/0.38))
-        if id == 0 && elapsed < 0.85 {
+        if alt && elapsed < 0.85 {
+            if id == 0 {
+                translateBy(x:0,y:-14*sin(CGFloat.pi*smooth(elapsed/0.32)))
+                turn(angle*0.22,512,845)
+            } else if id == 2 {
+                let pull = move*direction
+                turn(-2*pull,512,650)
+                translateBy(x:512,y:0)
+                scaleBy(x:1+0.045*pull,y:1)
+                translateBy(x:-512,y:0)
+            } else {
+                let phase = elapsed*10 + CGFloat(id)*1.13
+                translateBy(x:0,y:-move*(20+7*cos(2*phase)))
+                turn(move*2.8*sin(phase),512,845)
+            }
+        }
+        if sit && abs(legSwing) > 0.004 {
+            // Overlap the knee seam. Keep the reverse coat and crossed boots together.
+            let splits:[CGFloat] = [512,460,540,574,582,534,512,564,512,450,442,800]
+            let split = splits[id+(alt ? 6:0)]
+            layer {
+                clip(to:CGRect(x:0,y:843,width:1024,height:42))
+                sprite(key,box)
+            }
+            for left in [true,false] {
+                if !left && alt && id == 5 { continue }
+                layer {
+                    turn((left ? 6.5 : -6.5)*legSwing,left ? 435:589,845)
+                    clip(to:CGRect(x:left ? 0:split,y:843,width:left ? split:1024-split,height:437))
+                    sprite(key,box)
+                }
+            }
+            clip(to:CGRect(x:0,y:0,width:1024,height:848))
+        }
+        if alt { sprite(key,box) }
+        else if id == 0 && elapsed < 0.85 {
             sprite(key,box)
             layer {
                 mask(sit ? "sitStrumCut":"guitarHandCut")
@@ -158,7 +207,7 @@ extension CGContext {
             }
         } else { sprite(key,box) }
         if blink > 0 {
-            let eyes = (sit ? Art.sitEyeOverlays:Art.seatEyeOverlays)[id]
+            let eyes = (alt ? sitAltEyeOverlays : sit ? Art.sitEyeOverlays:Art.seatEyeOverlays)[id]
             guard eyes.count == 2 else { return }
             let slope = atan2(eyes[1].1-eyes[0].1,eyes[1].0-eyes[0].0)
             let tilt = max(-14,min(14,slope*99/CGFloat.pi))

@@ -446,6 +446,14 @@ partial class Band {
  }
 
 
+ static readonly EyeOverlay[][] sitAltEyeOverlays = {
+  new[] { new EyeOverlay(329.62,365.24,14.0,20.0,"#FAD4C4"), new EyeOverlay(423.08,390.82,17.5,22.0,"#FAD4C5") },
+  new EyeOverlay[0],
+  new[] { new EyeOverlay(400.69,345.88,14.5,21.0,"#FBD8C5"), new EyeOverlay(500.79,374.17,17.5,21.5,"#FBD9C8") },
+  new[] { new EyeOverlay(352.55,370.52,13.5,17.5,"#FAD5C1"), new EyeOverlay(447.79,395.86,17.0,21.0,"#FBD5C3") },
+  new[] { new EyeOverlay(370.21,351.32,12.0,21.5,"#FAD0BC"), new EyeOverlay(444.18,370.77,14.5,17.5,"#FBD7C4") },
+  new[] { new EyeOverlay(385.21,327.00,15.5,22.5,"#FAD5C9"), new EyeOverlay(479.19,355.64,18.5,23.0,"#FBD4C7") }
+ };
  static readonly EyeOverlay[][] sitEyeOverlays = {
   new[] { new EyeOverlay(488.82,385.14,15.5,19,"#FBDDCC"), new EyeOverlay(584.11,356.96,12,16.5,"#FBDECD") },
   new EyeOverlay[0],
@@ -602,13 +610,102 @@ partial class Band {
   g.Pop(); g.Pop();
  }
 
- void RenderRoleFrame(DrawingContext g, int roleId, bool sit, double strumElapsed, double strumAngle, double bellows, double sing, double mouth, double blinkClose) {
+ static ScaleTransform SitScale() {
+  var scale = new ScaleTransform(N/1024.0,N/1024.0);
+  scale.Freeze();
+  return scale;
+ }
+ static readonly ScaleTransform sitScale = SitScale();
+ static RectangleGeometry SitClip(Rect rect) {
+  var clip = new RectangleGeometry(rect);
+  clip.Freeze();
+  return clip;
+ }
+ // Fill the wedge exposed at the knee when the lower mask rotates.
+ static readonly RectangleGeometry kneeBacking = SitClip(new Rect(0,843,1024,42));
+ static readonly RectangleGeometry sitUpperClip = SitClip(new Rect(0,0,1024,848));
+ static readonly RectangleGeometry sitLeftLegClip = SitClip(new Rect(0,843,512,437));
+ static readonly RectangleGeometry sitRightLegClip = SitClip(new Rect(512,843,512,437));
+ // Some drawings are off-center. Place the mask boundary in the transparent
+ // gap between boots. The reverse black coat and crossed boots move together.
+ static readonly int[] legSplit = { 512,460,540,574,582,534, 512,564,512,450,442,800 };
+ static RectangleGeometry[] LegClips(bool leftLeg) {
+  var clips = new RectangleGeometry[legSplit.Length];
+  for (int i = 0; i < clips.Length; i++) {
+   int split = legSplit[i];
+   clips[i] = split == 512 ? (leftLeg ? sitLeftLegClip : sitRightLegClip) :
+    SitClip(new Rect(leftLeg ? 0 : split,843,leftLeg ? split : 1024-split,437));
+  }
+  return clips;
+ }
+ static readonly RectangleGeometry[] leftLegMasks = LegClips(true), rightLegMasks = LegClips(false);
+ const int SwingSteps = 200;
+ static RotateTransform[] LegTurns(int sign, int pivot) {
+  var turns = new RotateTransform[2 * SwingSteps + 1];
+  for (int i = -SwingSteps; i <= SwingSteps; i++) {
+   var rotation = new RotateTransform(sign * i * 6.5 / SwingSteps, pivot, 845);
+   rotation.Freeze();
+   turns[i + SwingSteps] = rotation;
+  }
+  return turns;
+ }
+ static readonly RotateTransform[] leftTurns = LegTurns(1,435), rightTurns = LegTurns(-1,589);
+ static void DrawLeg(DrawingContext g, BitmapSource sprite, Geometry clip, Transform rotation) {
+  g.PushTransform(rotation);
+  g.PushClip(clip);
+  g.DrawImage(sprite,sitAccRect);
+  g.Pop(); g.Pop();
+ }
+
+ // Move the complete alternate illustration, including leg masks and eyelids,
+ // in one coordinate system. The seated pivot keeps the hips near the ledge.
+ static Matrix AltPerformance(int roleId, double strumElapsed, double strumAngle,
+     double bellows, double sing, double mouth, double time) {
+  Matrix pose = Matrix.Identity;
+  if (roleId == 0) {
+   if (strumElapsed >= .85) return pose;
+   pose.RotateAt(strumAngle * .22, 512, 845);
+   pose.Translate(0, -14 * Math.Sin(Math.PI * Ease(strumElapsed / .32)));
+  } else if (roleId == 2) {
+   if (Math.Abs(bellows) <= .004) return pose;
+   pose.ScaleAt(1.0 + .045 * bellows, 1, 512, 650);
+   pose.RotateAt(-2.0 * bellows, 512, 650);
+  } else if (sing > .004 || mouth > .004) {
+   double phase = time * 10 + roleId * 1.13;
+   pose.RotateAt(sing * 2.8 * Math.Sin(phase), 512, 845);
+   pose.Translate(0, -12 * mouth - sing * (8 + 7 * Math.Cos(2 * phase)));
+  }
+  return pose;
+ }
+
+ void RenderRoleFrame(DrawingContext g, int roleId, bool sit, double strumElapsed, double strumAngle, double bellows, double sing, double mouth, double blinkClose, bool useAlt = false, double legSwing = 0, double performanceTime = 0) {
   if(sit) {
-   g.PushTransform(new ScaleTransform(N/1024.0,(N*1.25)/1280.0));
-   if(roleId==0) InstrumentSitBar(g,strumElapsed,strumAngle);
+   g.PushTransform(sitScale);
+   bool alt = useAlt && sitBarAlt[roleId] != null;
+   BitmapSource sprite = alt ? sitBarAlt[roleId] : sitBar[roleId];
+   Matrix groove = alt ? AltPerformance(roleId, strumElapsed, strumAngle, bellows, sing, mouth, performanceTime) : Matrix.Identity;
+   if (!groove.IsIdentity) g.PushTransform(new MatrixTransform(groove));
+   bool swing = Math.Abs(legSwing) > .004;
+   if (swing) {
+    int key = SwingSteps + (int)Math.Round(Clamp(legSwing) * SwingSteps);
+    g.PushClip(kneeBacking);
+    g.DrawImage(sprite,sitAccRect);
+    g.Pop();
+    int mask = roleId + (alt ? 6 : 0);
+    DrawLeg(g, sprite, leftLegMasks[mask], leftTurns[key]);
+    if (mask != 11) DrawLeg(g, sprite, rightLegMasks[mask], rightTurns[key]);
+    g.PushClip(sitUpperClip);
+   }
+   if(alt) g.DrawImage(sprite,sitAccRect);
+   else if(roleId==0) InstrumentSitBar(g,strumElapsed,strumAngle);
    else if(roleId==2) ReedsSitBar(g,bellows);
    else SingerSitBar(g,roleId,sing,mouth);
-   if(blinkClose>.015) DrawSitBarBlink(g,roleId,blinkClose);
+   if(swing) g.Pop();
+   if(blinkClose>.015) {
+    if(alt) DrawLids(g,sitAltEyeOverlays[roleId],blinkClose);
+    else DrawSitBarBlink(g,roleId,blinkClose);
+   }
+   if (!groove.IsIdentity) g.Pop();
   } else {
    g.PushTransform(new ScaleTransform(N/1254.0,N/1254.0));
    if(roleId==0) {
@@ -622,7 +719,8 @@ partial class Band {
  }
 
  int pId = -1;
- bool pSit;
+ bool pSit, pAlt;
+ double pSwing;
  double pStrum = -1, pAng = 999, pBellows = 999, pSing = -1, pMouth = -1, pBlink = -1;
 
  void Perform(double time, double dt) {
@@ -637,16 +735,21 @@ partial class Band {
   double f=time-phrase;
   double mouth=time>=0 && f>=0 && f<.40 ? Ease(f/.075)*(1-Ease((f-.16)/.22)) : 0;
   double blink=time>=0 && id!=1 ? UpdateBlink(time,headPat) : 0;
+  bool useAlt = frameIsSit && UseAltSit(id, WantRight(0,1));
+  double legSwing = frameIsSit ? Math.Round(soloIdle.swing * SwingSteps) / SwingSteps : 0;
+  blink = Math.Max(blink, soloIdle.lids);
   double bPos = time >= 0 ? bellowsPos : 0;
   double eKey = (id == 0 && elapsed < 0.85) ? elapsed : 1.0;
   double aKey = (id == 0 && elapsed < 0.85) ? angle : 0.0;
-  if (time >= 0 && drawn == id && pId == id && pSit == frameIsSit &&
+  bool singingAlt = useAlt && id != 0 && id != 2 && (singEnv > .004 || mouth > .004);
+  if (!singingAlt && time >= 0 && drawn == id && pId == id && pSit == frameIsSit && pAlt == useAlt && pSwing == legSwing &&
       Math.Abs(eKey - pStrum) < 0.0005 && Math.Abs(aKey - pAng) < 0.05 &&
       Math.Abs(bPos - pBellows) < 0.002 && Math.Abs(singEnv - pSing) < 0.002 &&
       Math.Abs(mouth - pMouth) < 0.002 && Math.Abs(blink - pBlink) < 0.002) return;
+  pAlt = useAlt; pSwing = legSwing;
   pId = id; pSit = frameIsSit; pStrum = eKey; pAng = aKey; pBellows = bPos; pSing = singEnv; pMouth = mouth; pBlink = blink;
   using(var g=live.Open())
-   RenderRoleFrame(g,id,frameIsSit,elapsed,angle,bPos,singEnv,mouth,blink);
+   RenderRoleFrame(g,id,frameIsSit,elapsed,angle,bPos,singEnv,mouth,blink,useAlt,legSwing,time);
  }
 
  void CheckSitBarAnim() {
@@ -896,6 +999,9 @@ partial class Band {
  bool posesInitialized;
  static readonly double[] lookShift = { -.004, .004, -.008, .013, -.015, -.012 };
 
+ BitmapSource[] sitBarAlt = new BitmapSource[6];
+ static readonly bool[] defaultFacesRight = { true, false, true, true, true, true };
+ static bool UseAltSit(int roleId, bool wantFaceRight) { return wantFaceRight != defaultFacesRight[roleId]; }
  BitmapSource[] sitBar = new BitmapSource[6];
  BitmapSource[] peekTopArt = new BitmapSource[6];
  BitmapSource[] peekLeftArt = new BitmapSource[6];
@@ -907,6 +1013,7 @@ partial class Band {
   var allRes = asm.GetManifestResourceNames();
   for (int i = 0; i < 6; i++) {
    liftArt[i] = ReadArt("lift" + i, 560);
+   sitBarAlt[i] = ReadArt("sitbaralt" + i, 560);
    sitBar[i] = ReadArt("sitbar" + i, i == 2 ? 560 : 768);
    sleepArt[i] = ReadArt("sleep" + i, 560);
    peekTopArt[i] = ReadArt("peektop" + i, 560);

@@ -6,7 +6,7 @@ $files=@(Get-ChildItem '../音乐桌宠六人组/*.png' | Sort-Object Name)
 if($files.Count -ne 6){throw 'Expected six PNGs'}
 $res=for($i=0;$i -lt 6;$i++){"/resource:$($files[$i].FullName),pet$i"}
 for($i=0;$i -lt 6;$i++){
- foreach($pair in @('拎起,lift','坐栏,sitbar','打盹,sleep','顶趴,peektop','左趴,peekleft','右趴,peekright')){
+ foreach($pair in @('拎起,lift','坐栏,sitbar','坐栏反,sitbaralt','打盹,sleep','顶趴,peektop','左趴,peekleft','右趴,peekright')){
   $dir,$tag=$pair.Split(',')
   $path="../$dir/$i.png"
   if(!(Test-Path -LiteralPath $path -PathType Leaf)){throw "角色 $i 缺少停靠插画 $path"}
@@ -40,5 +40,5 @@ for($i=0;$i -lt 6;$i++){
   $res+="/resource:$($wframes[$k].FullName),wvid${i}_$($k.ToString('00'))"
  }
 }
-& "$fx\csc.exe" /nologo /langversion:5 /win32icon:band.ico /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$OutputName" /r:"$fx\WPF\WindowsBase.dll" /r:"$fx\WPF\PresentationCore.dll" /r:"$fx\WPF\PresentationFramework.dll" /r:System.Xaml.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll @res Band.cs BandMate.cs Extras.cs Stage.cs Timing.cs
+& "$fx\csc.exe" /nologo /langversion:5 /win32icon:band.ico /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$OutputName" /r:"$fx\WPF\WindowsBase.dll" /r:"$fx\WPF\PresentationCore.dll" /r:"$fx\WPF\PresentationFramework.dll" /r:System.Xaml.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll @res Band.cs BandMate.cs Extras.cs Stage.cs Timing.cs Features.cs
 if($LASTEXITCODE){throw 'Build failed'}

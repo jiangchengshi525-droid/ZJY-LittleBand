@@ -3,6 +3,15 @@ import SwiftUI
 import CoreGraphics
 import ServiceManagement
 
+enum PomoState: Equatable { case off, focus, rest }
+
+func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:CGRect) -> Bool {
+    guard !screenFrame.isEmpty, !winRect.isEmpty else { return false }
+    // AppKit coordinates. A maximized window stops below the menu bar.
+    if visibleFrame.maxY < screenFrame.maxY && winRect.maxY <= visibleFrame.maxY { return false }
+    return winRect.insetBy(dx:-0.5,dy:-0.5).contains(screenFrame)
+}
+
 @MainActor final class AppController:NSObject, NSApplicationDelegate, ObservableObject {
     @Published var settings = BandSettings.load() {
         didSet { settings.save(); synth.enabled = settings.sound; layout() }
@@ -12,12 +21,29 @@ import ServiceManagement
     @Published var permission = false
     @Published var autostart = (SMAppService.mainApp.status == .enabled)
     @Published var forceSleep = false
-    let synth = SoundSynth(), preview = SnapPreviewWindow()
+    let synth = SoundSynth()
+    private lazy var badge = TimerBadge(frame:.zero)
+    lazy var preview = SnapPreviewWindow()
+    @Published private(set) var pomoState = PomoState.off
+    private(set) var pomoEndUptime:TimeInterval = 0
+    private(set) var pomoBanner:String?
+    private(set) var pomoBannerUntil:TimeInterval = 0
+    private var celebrationStart:TimeInterval?
+    private var celebrationCheer:CGFloat?
+    private(set) var celebrationAge:CGFloat?
+    private(set) var dndHidden = false
+    private var nextDND = 0.0, nextAudio = 0.0, nextPulse = 0.0, nextNote = 0.0
+    private var audioActive = false, musicTurn = 0
+    private var nextInteraction = CGFloat.random(in:32...50)
+    private var waveNext = false
+    private(set) var pairSeat:Int?
+    private(set) var interactionStart:CGFloat = -10
     var pets = [PetCanvas]()
     var relay:(target:Int,start:CGFloat)?
     var time:CGFloat = 0, cheer:CGFloat = -10
     private var last = ProcessInfo.processInfo.systemUptime
     private var turn = 0
+    private var lastKeyPulse: CGFloat = -10
     private var timer:Timer?, monitors = [Any]()
     private var status:NSStatusItem!
     private let pop = NSPopover()
@@ -53,7 +79,7 @@ import ServiceManagement
         for monitor in monitors { NSEvent.removeMonitor(monitor) }
         synth.enabled = false
         for pet in pets { pet.panel.close() }
-        preview.close(); chooser?.close()
+        badge.hide(); preview.close(); chooser?.close()
         NSStatusBar.system.removeStatusItem(status)
     }
     @objc private func toggle() {
@@ -116,13 +142,24 @@ import ServiceManagement
             }
             if let custom = overrides[pet.id] { (p,mode) = custom }
             let landing = predictSnap(p,area(p),s.side,force:mode)
+            pet.seatIndex = i
             pet.mode = mode
+            pet.useAlt = alternate(pet, at:landing.rect)
             pet.padding = relay == nil ? 88:s.side*2.1
             pet.panel.place(landing.rect,padding:pet.padding)
-            pet.panel.ignoresMouseEvents = pass
-            pet.panel.orderFrontRegardless(); pet.needsDisplay = true
+            pet.panel.alphaValue = dndHidden ? 0:1
+            pet.panel.ignoresMouseEvents = dndHidden || pass
+            pet.panel.orderFrontRegardless(); pet.needsDisplay = !dndHidden
         }
     }
+    func alternate(_ pet:PetCanvas, at rect:CGRect) -> Bool {
+        let center = CGPoint(x:rect.midX,y:rect.midY)
+        let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? NSScreen.main
+        let right = settings.facingMode.facesRight(seat:pet.seatIndex,count:settings.ensembleCount,
+            midX:rect.midX,screenMidX:screen?.frame.midX ?? rect.midX)
+        return useAltSit(pet.id,wantRight:right)
+    }
+
     func pick(_ id:Int) { relay = nil; settings.current = id }
     func next(_ random:Bool = false) {
         guard relay == nil else { return }
@@ -134,33 +171,171 @@ import ServiceManagement
         else { relay = (nextID,time); layout() }
     }
     private func pulse() {
-        guard !paused, relay == nil else { return }
+        guard !paused, !dndHidden, relay == nil else { return }
+        guard time - lastKeyPulse > 0.045 else { return }
+        lastKeyPulse = time
         let count = settings.ensembleCount
         let solo = pets[turn % count]
-        guard time - solo.beat > 0.045 else { return }
         forceSleep = false
         for pet in pets.prefix(count) {
-            if time - pet.beat > 0.045 {
-                pet.beat = time
-                pet.direction *= -1
-                pet.lastInteract = time
-            }
+            pet.beat = time
+            pet.direction *= -1
+            pet.lastInteract = time
         }
         turn += 1
         solo.notes.append(time)
         synth.play(solo.id)
     }
+    func startPomoFocus(minutes:Int = 25) {
+        startTimer(.focus,minutes,ProcessInfo.processInfo.systemUptime)
+    }
+    func startPomoBreak(minutes:Int = 5) {
+        startTimer(.rest,minutes,ProcessInfo.processInfo.systemUptime)
+    }
+    private func startTimer(_ state:PomoState,_ minutes:Int,_ now:TimeInterval) {
+        pomoBanner = nil
+        pomoBannerUntil = 0
+        pomoEndUptime = now + Double(minutes)*60
+        pomoState = state
+    }
+    func stopPomo() { startTimer(.off,0,0) }
+    func pomoRemainingText(now:TimeInterval) -> String {
+        let seconds = Int(ceil(max(0,pomoEndUptime-now)))
+        return String(format:"%02d:%02d",seconds/60,seconds%60)
+    }
+    func tickPomodoro(now:TimeInterval) {
+        if now >= pomoBannerUntil { pomoBanner = nil }
+        guard pomoState != .off, now >= pomoEndUptime else { return }
+        if pomoState == .focus {
+            startTimer(.rest,5,now)
+            forceSleep = false
+            cheer = time
+            celebrationStart = now
+            celebrationCheer = cheer
+            for pet in pets.prefix(settings.ensembleCount) { pet.lastInteract = time }
+            if settings.sound && !dndHidden { synth.play(7) }
+            pomoBanner = "🍅 专注完成！休息 5 分钟伸个懒腰吧～"
+            pomoBannerUntil = now+5
+        } else {
+            stopPomo()
+            pomoBanner = "☕ 休息结束～ 随时开启下一轮专注！"
+            pomoBannerUntil = now+4.5
+        }
+    }
+
+    private func fullscreen() -> Bool {
+        guard let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              !["com.apple.dock","com.apple.finder","com.apple.windowserver"].contains(front.bundleIdentifier?.lowercased() ?? ""),
+              let top = NSScreen.screens.first?.frame.maxY,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],
+                  kCGNullWindowID) as? [[String:Any]] else { return false }
+        for info in windows {
+            guard info[kCGWindowOwnerPID as String] as? pid_t == front.processIdentifier,
+                  info[kCGWindowLayer as String] as? Int == 0,
+                  !["Dock","Finder","WindowServer"].contains(info[kCGWindowOwnerName as String] as? String ?? ""),
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  var rect = CGRect(dictionaryRepresentation:bounds as CFDictionary) else { continue }
+            rect.origin.y = top-rect.maxY
+            if NSScreen.screens.contains(where:{
+                isFullscreenWindowRect(rect,screenFrame:$0.frame,visibleFrame:$0.visibleFrame)
+            }) { return true }
+        }
+        return false
+    }
+    private func checkDND(_ now:TimeInterval) {
+        guard now >= nextDND, !pop.isShown, chooser?.isKeyWindow != true else { return }
+        nextDND = now+0.5
+        let hidden = settings.dndAuto && fullscreen()
+        guard hidden != dndHidden else { return }
+        dndHidden = hidden
+        if hidden && pets.contains(where:{ $0.lifting || $0.down != nil || $0.hover }) {
+            preview.orderOut(nil)
+            for pet in pets {
+                pet.lifting = false
+                pet.angle = 0
+                pet.velocity = 0
+                pet.hover = false
+                pet.down = nil
+            }
+            layout()
+        }
+        for pet in pets {
+            pet.panel.alphaValue = hidden ? 0:1
+            pet.panel.ignoresMouseEvents = hidden || pass
+            pet.needsDisplay = !hidden
+        }
+    }
+
+    private func reactToMusic(_ now:TimeInterval) {
+        guard settings.musicReact, !paused, !forceSleep, !dndHidden, relay == nil,
+              now-synth.lastSelfSound >= 0.45, !synth.playing else {
+            audioActive = false
+            return
+        }
+        if now >= nextAudio {
+            nextAudio = now+0.25
+            audioActive = isSystemAudioPlaying()
+        }
+        guard audioActive else { return }
+        if now >= nextPulse {
+            nextPulse = now + Double.random(in:0.24...0.38)
+            for pet in pets.prefix(settings.ensembleCount) {
+                pet.beat = time
+                pet.direction *= -1
+                pet.lastInteract = time
+            }
+        }
+        if now >= nextNote {
+            nextNote = now+0.45
+            pets[musicTurn % settings.ensembleCount].notes.append(time)
+            musicTurn += 1
+        }
+    }
+
+    private func interact() {
+        let count = settings.ensembleCount
+        guard count > 1, time >= nextInteraction,
+              pets.prefix(count).allSatisfy({ $0.idle }) else { return }
+        interactionStart = time
+        pairSeat = waveNext ? nil : Int.random(in:0..<(count-1))
+        waveNext.toggle()
+        nextInteraction = time + CGFloat.random(in:32...50)
+    }
+
     @objc private func tick(_ timer:Timer) {
         let now = ProcessInfo.processInfo.systemUptime
         let dt = CGFloat(min(0.05,now-last)); last = now
+        checkDND(now)
+        tickPomodoro(now:now)
+        // Keep the celebration on the timer clock even if ordinary animation is paused.
+        let wasCelebrating = celebrationAge != nil
+        if let start = celebrationStart {
+            celebrationAge = CGFloat(now-start)
+            if now-start >= 1.25 {
+                celebrationStart = nil
+                celebrationAge = nil
+                if celebrationCheer == cheer { cheer = -10 }
+                celebrationCheer = nil
+            }
+        }
         if !paused { time += dt }
+        reactToMusic(now)
+        if !dndHidden && (pomoState != .off || pomoBanner != nil) {
+            let icon = pomoState == .focus ? "🍅 " : "☕ "
+            let title = pomoBanner ?? (icon+pomoRemainingText(now:now))
+            badge.show(title,rest:title.hasPrefix("☕"),above:pets[settings.ensembleCount/2])
+        } else { badge.hide() }
+        guard !dndHidden else { return }
+        if !paused { interact() }
         if let r = relay, time-r.start >= 5 { pick(r.target) }
         for pet in pets.prefix(settings.ensembleCount) {
             pet.updateDrag(dt)
+            pet.updateIdle()
             let hit = pet.panel.frame.insetBy(dx:pet.padding,dy:pet.padding).contains(NSEvent.mouseLocation)
             pet.panel.ignoresMouseEvents = pass || (pet.down == nil && !hit)
             pet.notes.removeAll { time-$0 > 1 }
-            if !paused || pet.lifting || pet.hover { pet.needsDisplay = true }
+            if !paused || wasCelebrating || celebrationAge != nil || pet.lifting || pet.hover { pet.needsDisplay = true }
         }
     }
 }
