@@ -64,15 +64,22 @@ extension CGContext {
     }
     func paint(_ hex:String) { setFillColor(ink(hex).cgColor) }
     func renderRoleFrame(_ id:Int, sit:Bool, rect:CGRect, elapsed:CGFloat, angle:CGFloat, blink:CGFloat, direction:CGFloat = 1,
-                         useAlt:Bool = false, legSwing:CGFloat = 0, accessory:AccessoryMode = .none,
-                         mood:Emote = .none) {
+                         useAlt:Bool = false, legSwing:CGFloat = 0, accessory resolved:AccessoryMode = .none, birthdayId:Int = -1,
+                         mood:Emote = .none, weather:WeatherMode = .off, phase:DailyRoutinePhase = .none) {
         saveGState()
         defer { restoreGState() }
         let box = CGRect(x:0,y:0,width:sit ? 1024 : 1254,height:sit ? 1280 : 1254)
         translateBy(x:rect.minX,y:rect.minY)
         scaleBy(x:rect.width/box.width,y:rect.height/box.height)
         let alt = sit && useAlt
-        let key = (alt ? "sitbaralt" : sit ? "sitbar":"pet")+String(id)
+        let accessory = effectiveAccessory(for:id,resolved:resolved,birthdayRole:birthdayId)
+        let tallFree = accessory == .xmas || accessory == .party || accessory == .birthdayStar
+        let baked = tallFree || accessory == .cny
+        let suffix = accessory == .birthdayStar ? "bstar" : accessory == .party ? "party" : accessory == .xmas ? "xmas" : accessory == .cny ? "cny" : ""
+        let key = (alt ? "sitbaralt" : sit ? "sitbar" : "pet") + (sit ? suffix : "") + String(id)
+        let tallBox = CGRect(x:0,y:-146,width:1254,height:1400)
+        let bodyBox = !sit && tallFree ? tallBox : box
+        let bodyKey = !sit && baked ? "pet"+suffix+String(id) : key
         let move = smooth(elapsed/0.105)*(1-smooth((elapsed-0.23)/0.38))
         if alt && elapsed < 0.85 {
             if id == 0 {
@@ -89,6 +96,12 @@ extension CGContext {
                 translateBy(x:0,y:-move*(20+7*cos(2*phase)))
                 turn(move*2.8*sin(phase),512,845)
             }
+        }
+        livingProps(id,sit,alt,false,accessory,weather,phase,front:false)
+        saveGState()
+        defer {
+            restoreGState() // Remove the swinging-leg clip before painting foreground props.
+            livingProps(id,sit,alt,false,accessory,weather,phase,front:true)
         }
         if sit && abs(legSwing) > 0.004 {
             // Overlap the knee seam. Keep the reverse coat and crossed boots together.
@@ -110,7 +123,7 @@ extension CGContext {
         }
         if alt { sprite(key,box) }
         else if id == 0 && elapsed < 0.85 {
-            sprite(key,box)
+            sprite(bodyKey,bodyBox)
             layer {
                 mask(sit ? "sitStrumCut":"guitarHandCut")
                 paint("#271F1D"); fill(box)
@@ -158,8 +171,8 @@ extension CGContext {
             let dx = (sit ? 54:72)*pull
             paint("#BDCCE4"); addPath(Art.paths[prefix+"Inset"]!); fillPath()
             layer {
-                mask(prefix+"BellowsClip",excluding:box); mask(prefix+"RightClip",excluding:box)
-                sprite(key,box)
+                mask(prefix+"BellowsClip",excluding:bodyBox); mask(prefix+"RightClip",excluding:bodyBox)
+                sprite(bodyKey,bodyBox)
             }
             layer {
                 mask(prefix+"MovingSide")
@@ -195,7 +208,7 @@ extension CGContext {
                     addPath(jaw); setStrokeColor(ink("#773F36").cgColor); setLineWidth(3); strokePath()
                 }
             }
-            layer { mask(cut,excluding:box); sprite(key,box) }
+            layer { mask(cut,excluding:bodyBox); sprite(bodyKey,bodyBox) }
             let x = (sit ? Art.sitMx:Art.mx)[id], y = (sit ? Art.sitMy:Art.my)[id]
             let w:CGFloat = sit ? 10:14.5, h = (sit ? 10:13)*move
             paint("#762D39"); fillEllipse(in:CGRect(x:x-w,y:y-h,width:2*w,height:2*h))
@@ -206,8 +219,8 @@ extension CGContext {
                      (sit ? Art.sitMicPivotX:Art.micPivotX)[id],(sit ? Art.sitMicPivotY:Art.micPivotY)[id])
                 mask(cut); sprite(key,box)
             }
-        } else { sprite(key,box) }
-        accessoryArt(id,accessory,sit:sit,alt:alt)
+        } else { sprite(bodyKey,bodyBox) }
+        if !baked { accessoryArt(id,accessory,sit:sit,alt:alt) }
         expressionArt(id,mood,sit:sit,alt:alt)
         if blink > 0 && mood != .happy {
             let eyes = (alt ? sitAltEyeOverlays : sit ? Art.sitEyeOverlays:Art.seatEyeOverlays)[id]
@@ -236,48 +249,109 @@ extension CGContext {
 private typealias Placement = (CGFloat,CGFloat,CGFloat,CGFloat)
 private let hats:[Placement] = [(508,128,415,-6),(522,126,425,5),(520,126,410,-4),
                                 (585,134,420,-4),(580,126,415,5),(548,122,405,-5)]
-private let scarves:[Placement] = [(510,552,295,0),(465,556,295,0),(528,556,295,0),
-                                   (596,568,280,4),(588,556,285,-3),(548,540,285,0)]
-private let parties:[Placement] = [(535,84,275,-8),(545,82,275,8),(538,82,270,-6),
-                                   (600,88,275,-6),(552,84,275,-8),(554,78,270,8)]
+private let freeFacesRight:[Bool] = [true,true,true,true,false,true]
+private let sleepFacesRight:[Bool] = [true,false,true,true,true,true]
+private let xmasSit:[Placement] = [(410,146,570,-16),(522,142,570,11),(456,145,555,-15),
+                                   (486,148,585,-14),(482,146,575,-15),(452,142,565,-16)]
+private let xmasSitAlt:[Placement] = [(502,142,555,15),(498,146,565,-13),(560,145,535,15),
+                                      (546,146,580,14),(540,144,565,14),(564,142,555,16)]
+private let xmasFree:[Placement] = [(420,178,795,-17),(419,154,815,-14),(416,173,800,-16),(397,183,835,-15),(841,176,835,11),(442,170,825,-18)]
+private let xmasSleep:[Placement] = [(410,146,570,-16),(514,142,550,10),(470,142,535,-15),
+                                     (472,144,560,-14),(480,142,550,-15),(444,140,540,-16)]
+private let scarfSit:[Placement] = [(448,539,265,-5),(488,531,246,4),(501,529,230,-4),(513,557,215,-3),(535,541,252,-4),(470,513,209,-3)]
+private let scarfSitAlt:[Placement] = [(432,548,254,4),(541,534,248,-4),(494,528,230,4),(511,557,215,3),(485,540,252,4),(551,513,209,3)]
+private let scarfFree:[Placement] = [(565,701,350,-5),(597,679,338,-5),(584,688,334,-5),(593,727,350,-5),(689,689,356,4),(607,705,346,-6)]
+private let scarfSleep:[Placement] = [(450,541,264,-3),(506,578,252,-7),(511,530,229,-3),(536,574,250,-2),(524,545,252,3),(492,543,246,-6)]
+private let bstarSleep:[Placement] = [(507,107,578,-5),(395,113,552,-4),(580,108,548,0),(591,112,572,3),(609,130,549,12),(554,110,533,-7)]
+private let partySleep:[Placement] = [(386,84,292,-27),(496,97,288,0),(461,85,275,-26),(455,87,293,-24),(495,87,280,-7),(446,91,275,-32)]
 private let corrections:[CGFloat] = [-102,48,10,-20,1,14]
 private let centers:[CGFloat] = [605,512,600,630,620,625]
-private let collars:[CGFloat] = [590,582,580,608,553,560]
-private let sleepers:[CGFloat] = [420,491,475,463,480,465]
 private let glint = svg("M0,-38 Q5,-5 30,0 Q5,5 0,38 Q-5,5 -30,0 Q-5,-5 0,-38 Z")
 private let anger = svg("M-26,-6 Q-6,-5 -6,-25 M6,-25 Q5,-6 26,-6 M26,6 Q6,5 6,25 M-6,25 Q-5,6 -26,6")
 private let surprise = svg("M-13,-50 Q0,-60 13,-50 L6,12 L-6,12 Z")
 
 extension CGContext {
-    func drawSleep(_ id:Int,_ rect:CGRect,_ accessory:AccessoryMode) {
-        sprite("sleep"+String(id),rect)
+    private func livingProps(_ id:Int,_ sit:Bool,_ alt:Bool,_ asleep:Bool,_ hat:AccessoryMode,
+                             _ weather:WeatherMode,_ phase:DailyRoutinePhase,front:Bool) {
+        let right = asleep ? sleepFacesRight[id] : !sit ? freeFacesRight[id] :
+            (alt ? !defaultFacesRight[id] : defaultFacesRight[id])
+        let scale:CGFloat = sit ? 1:1.22
+        let edge:CGFloat = sit ? 1024:1254, foot:CGFloat = sit ? 850:1135
+        if weather == .cold && (hat == .none || hat == .cny) {
+            let earX:[[CGFloat]] = [
+                [430,516,479,495,510,485],[478,508,539,532,519,543],
+                [575,530,570,596,652,618],[426,516,463,474,486,460]
+            ]
+            let row = asleep ? 3 : !sit ? 2 : alt ? 1:0
+            let size:CGFloat = (id == 3 ? 615:574)*(sit ? 1:1.3)
+            let x = earX[row][id], y:CGFloat = asleep ? 20:-18
+            let dest = CGRect(x:x-size/2,y:y,width:size,height:size)
+            layer {
+                if front {
+                    clip(to:[CGRect(x:right ? dest.minX:x,y:y,width:size/2,height:size),
+                             CGRect(x:dest.minX,y:y,width:size,height:size*0.30)])
+                }
+                sprite("prop_earmuffs",dest)
+            }
+        }
+        if !front {
+            if weather == .rain {
+                let cx = right ? edge-124*scale : 124*scale
+                layer {
+                    turn(right ? -16:16,cx,290*scale)
+                    sprite("prop_umbrella",CGRect(x:cx-254*scale,y:-82*scale,width:508*scale,height:508*scale))
+                }
+            }
+            return
+        }
+        if weather == .hot {
+            let w = 236*1.18*scale
+            sprite("prop_popsicle",CGRect(x:right ? edge-w*0.78 : -w*0.22,y:foot-w,width:w,height:w))
+        }
+        if phase == .morning || phase == .night {
+            let w = (phase == .morning ? 233:280)*1.18*scale
+            sprite(phase == .morning ? "prop_coffee":"prop_lamp",
+                   CGRect(x:right ? w*0.08:edge-w*1.08,y:foot-w,width:w,height:w))
+        }
+    }
+
+    func drawSleep(_ id:Int,_ rect:CGRect,_ accessory:AccessoryMode,
+                   weather:WeatherMode = .off,phase:DailyRoutinePhase = .none) {
         layer {
             translateBy(x:rect.minX,y:rect.minY)
             scaleBy(x:rect.width/1024,y:rect.height/1280)
+            livingProps(id,true,false,true,accessory,weather,phase,front:false)
+            sprite("sleep"+String(id),CGRect(x:0,y:0,width:1024,height:1280))
             accessoryArt(id,accessory,sit:true,alt:false,asleep:true)
+            livingProps(id,true,false,true,accessory,weather,phase,front:true)
         }
     }
     private func accessoryArt(_ id:Int,_ mode:AccessoryMode,sit:Bool,alt:Bool,asleep:Bool = false) {
-        guard mode != .none && mode != .auto else { return }
-        let scarf = mode == .cny, party = mode == .party
-        var (x,y,size,angle) = (scarf ? scarves : party ? parties : hats)[id]
-        if asleep {
-            x = sleepers[id]+(scarf ? 22:0)
-            if scarf { y = 527 }
-        } else if !sit {
-            x = centers[id]
-            y = scarf ? collars[id] : party ? 34:80
-            size *= 1.23
-        } else if alt {
-            x = 1024-x+corrections[id]
-            angle = -angle
+        let image:String, table:[Placement]
+        switch mode {
+        case .xmas:
+            image = "acc_xmas"
+            table = asleep ? xmasSleep : !sit ? xmasFree : alt ? xmasSitAlt : xmasSit
+        case .cny:
+            image = "acc_cny"
+            table = asleep ? scarfSleep : !sit ? scarfFree : alt ? scarfSitAlt : scarfSit
+        case .birthdayStar:
+            guard asleep else { return }
+            image = "acc_bstar"
+            table = bstarSleep
+        case .party:
+            guard asleep else { return }
+            image = "acc_party"
+            table = partySleep
+        default: return
         }
+        let (x,y,size,angle) = table[id]
+        let facesRight = asleep ? sleepFacesRight[id] : !sit ? freeFacesRight[id] : (alt ? !defaultFacesRight[id] : defaultFacesRight[id])
         layer {
             translateBy(x:x,y:y)
             rotate(by:angle * .pi/180)
-            if alt { scaleBy(x:-1,y:1) }
-            sprite(scarf ? "acc_cny" : party ? "acc_party":"acc_xmas",
-                   CGRect(x:-size/2,y:-size/2,width:size,height:size))
+            if !facesRight { scaleBy(x:-1,y:1) }
+            sprite(image,CGRect(x:-size/2,y:-size/2,width:size,height:size))
         }
     }
     func expressionArt(_ id:Int,_ mood:Emote,sit:Bool,alt:Bool) {

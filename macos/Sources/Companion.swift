@@ -94,7 +94,14 @@ private func internalBattery() -> (ac:Bool, low:Bool)? {
     private var bubble = TimerBadge(frame:.zero)
     private var message = "", until = 0.0
     private var alert:String?
+    private var alertEnd = Double.infinity
+    var showingAlert:Bool { alert != nil }
+    func showTimedAlert(_ title:String,now:Double) {
+        alert = title+"    ×"
+        alertEnd = now+10
+    }
     private(set) var accessory = AccessoryMode.none
+    private(set) var birthdayId = -1
     private(set) var night = false, tired = false
     private(set) var stretch:CGFloat = -10
     private var visible:ArraySlice<PetCanvas> { app.pets.prefix(app.settings.ensembleCount) }
@@ -141,7 +148,17 @@ private func internalBattery() -> (ac:Bool, low:Bool)? {
             say(cleanLine("🎵 下一首："+title))
         }
     }
-    func say(_ title:String, seconds:Double = 4) {
+    private weak var speaker:PetCanvas?
+    var quiet:Bool { alert == nil && ProcessInfo.processInfo.systemUptime >= until }
+    func clearLine() {
+        speaker = nil
+        until = 0
+        if alert == nil { bubble.hide() }
+        for pet in visible { pet.expressionEnd = -10; pet.needsDisplay = true }
+    }
+    func say(_ title:String, seconds:Double = 4, by pet:PetCanvas? = nil) {
+        if pet == nil { app.living.cancel() }
+        speaker = pet
         message = title
         until = ProcessInfo.processInfo.systemUptime + seconds
     }
@@ -167,7 +184,7 @@ private func internalBattery() -> (ac:Bool, low:Bool)? {
             let level = affectionLevel(xp[id])
             if level > before { levels.append(names[id]+" Lv."+String(level)) }
         }
-        app.settings.affection = xp
+        app.progress { $0.affection = xp; $0.feedsTotal += 1 }
         if levels.isEmpty {
             say("好吃！♥ +"+(visible.count == 1 ? "10" : "6"))
             if !app.dndHidden { app.synth.playEat() }
@@ -187,22 +204,29 @@ private func internalBattery() -> (ac:Bool, low:Bool)? {
             db.set(day,forKey:key)
             return true
         }
+        let phase = routinePhase(date)
         let role = birthdayRole(on:date)
         if role >= 0 && once("birthday") {
             celebrate()
             say("🎂 今天是"+names[role]+"的生日（"+String(day.suffix(5))+"）！生日快乐呀 🎉",seconds:7)
-        } else if (360..<630).contains(m) && once("morning") {
+        } else if phase == .morning && once("morning") {
             stretch = app.time
             for pet in visible { pet.lastInteract = app.time }
-            say("早安呀～ 伸个懒腰，今天也要加油！")
-        } else if (715..<750).contains(m) && once("lunch") {
+            say("☕ 早安～喝口咖啡，一起开嗓吧！")
+        } else if phase == .noon && once("lunch") {
             say("🍚 午饭时间到啦，记得好好吃饭休息～")
+        } else if phase == .afternoonTea && once("tea") {
+            say("🍰 下午茶时间！充好电，再来一曲～")
         } else if (1080..<1125).contains(m) && once("dinner") {
             say("🍜 晚饭时间到啦，辛苦啦，去吃点好吃的吧～")
         } else if cal.component(.weekday,from:date) == 6 && (1050..<1140).contains(m) && once("friday") {
             celebrate()
             say("周五啦！下班快乐 🎉")
-        } else if night && once("night") { say("🌙 夜深啦，早点休息呀～ 晚安") }
+        } else if phase == .night && once("night") {
+            say("🌙 给你留盏小灯，早点休息呀～")
+        } else if phase == .weekend && once("weekend") {
+            say(cal.component(.weekday,from:date) == 7 ? "周六慢半拍，今天准许赖床～":"周日休止符，和我一起发会儿呆吧～")
+        }
     }
     private func paste(_ now:Double) {
         let board = NSPasteboard.general
@@ -239,6 +263,7 @@ private func internalBattery() -> (ac:Bool, low:Bool)? {
         if now >= nextClock {
             nextClock = now+1
             night = isLateNight(date)
+            birthdayId = birthdayRole(on:date)
             accessory = resolveAccessory(app.settings.accessoryMode,on:date)
             if !app.settings.sedentaryEnabled { active = ActiveClock() }
             else {
@@ -251,18 +276,21 @@ private func internalBattery() -> (ac:Bool, low:Bool)? {
                 }
             }
             lastClock = now
-            if !hidden && !app.paused && alert == nil && now >= until { daily(date) }
+            if !hidden && !app.paused && !app.living.busy && alert == nil && now >= until { daily(date) }
         }
         guard !hidden else { bubble.hide(); return }
+        if now >= alertEnd { alert = nil; alertEnd = .infinity }
         if alert == nil, let first = app.reminders.items.first, first.dueWallTime <= wallNow,
            let item = app.reminders.takeDue(wallNow:wallNow,hidden:hidden) {
+            app.living.cancel()
+            alertEnd = .infinity
             alert = "⏰ "+item.text+"    ×"
             app.synth.play(7)
         }
         if let title = alert ?? (now < until ? message:nil) {
             if alert == nil { bubble.dismiss = nil }
             else if bubble.dismiss == nil { bubble.dismiss = { [weak self] in self?.alert = nil } }
-            bubble.show(title,rest:true,above:app.pets[app.settings.ensembleCount/2],offset:hasBadge ? 38:0)
+            bubble.show(title,rest:true,above:(alert == nil ? speaker:nil) ?? app.pets[app.settings.ensembleCount/2],offset:hasBadge ? 38:0)
         } else { bubble.hide() }
     }
 }
@@ -278,6 +306,8 @@ struct Stroll {
         expressionEnd = app.time+seconds
     }
     func headPat() {
+        app.living.cancel()
+        app.progress { $0.patsTotal += 1 }
         wake()
         pat = app.time
         pats.removeAll { app.time-$0 > 8 }
@@ -310,14 +340,14 @@ struct Stroll {
         let radius = hypot(dx,dy)
         let over = !app.pass && radius < app.settings.side*0.26
         if !app.pass && !app.paused && !lifting && down == nil && app.relay == nil {
-            if over && !overHead && !sleeping { headPat() }
+            if over && !overHead && !sleeping && !app.living.busy { headPat() }
             if radius < app.settings.side*0.85 && radius > 8 && t >= dizzyEnd {
                 if circles.sample(angle:atan2(dy,dx),now:now) {
                     wake()
                     dizzyEnd = t+2.2
                     app.companion.say("呜哇…转晕啦 💫",seconds:2.2)
                 }
-                if abs(p.x-pointerX) > 9 && pointerX.isFinite { shake = t }
+                if abs(p.x-pointerX) > 9 && pointerX.isFinite && !app.living.busy { shake = t }
             } else { circles = Circles() }
         }
         pointerX = app.pass ? .infinity : p.x

@@ -210,7 +210,7 @@ partial class Band {
  void CheckStroke(Point p,double t,double u,double vHead) {
   // Hover-stroke ONLY inside actual hair/head zone; never triggers Hit() or notes.
   bool overHair = Math.Abs(u) < 0.30 && Math.Abs(vHead) < 0.16;
-  if (!through && !relaying && overHair && Math.Abs(u - nearX) + Math.Abs(vHead - nearY) > 0.025 && t - stroke > 0.78) {
+  if (!through && !relaying && !armed && !dragging && !draggingEnsemble && overHair && Math.Abs(u - nearX) + Math.Abs(vHead - nearY) > 0.025 && t - stroke > 0.78) {
    Touch(p, false);
    stroke = t;
   }
@@ -264,7 +264,7 @@ partial class Band {
  // Synthetic plucked string, paired reeds and vowel resonances. No recordings.
  bool sound;
  System.Media.SoundPlayer player = new System.Media.SoundPlayer();
- byte[,][] clips = new byte[7, 5][];
+ byte[,][] clips = new byte[9, 5][];
  int pitch;
  double lastSound = -2;
  readonly object audioLock = new object();
@@ -304,29 +304,35 @@ partial class Band {
  void Play() { PlayRole(id); }
  void PlayRole(int roleId) {
   double now = clock.Elapsed.TotalSeconds;
-  if (roleId != Chime && now - lastSound < 0.115) return;
+  if (roleId < Chime && now - lastSound < 0.115) return;
   lastSound = now;
-  int k = roleId == Chime ? 0 : (pitch++) % 5;
+  int k = roleId >= Chime ? 0 : (pitch++) % 5;
   int curId = roleId;
   if (clips[curId, k] == null) {
    double hz = new double[] { 261.63, 329.63, 392.0, 440.0, 329.63 }[k] * (curId == 5 ? 0.75 : 1.0);
    using (var m = new MemoryStream()) {
     using (var w = new BinaryWriter(m)) {
-     int n = 9600;
+     int n = curId==8 ? 52800 : curId==7 ? 28800 : 9600;
+     var applause = new Random(636);
      w.Write(0x46464952); w.Write(36 + n * 2); w.Write(0x45564157); w.Write(0x20746d66);
      w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(24000); w.Write(48000);
      w.Write((short)2); w.Write((short)16); w.Write(0x61746164); w.Write(n * 2);
      double gain = curId == 0 ? 8200 : curId == 2 ? 6200 : 6400;
      for (int i = 0; i < n; i++) {
       double t = i / 24000.0, a = 6.283185 * hz * t, v = 0;
-      if (curId == Chime) v = .64 * Math.Exp(-8*t) * (Math.Sin(3*a) + .36*Math.Sin(4*a));
+      if (curId==8) {
+       double clap = (applause.NextDouble()*2-1)*(.35+.65*Math.Pow(Math.Abs(Math.Sin(31*t)),4));
+       v = Math.Exp(-1.9*t)*(Math.Sin(a)+.8*Math.Sin(1.25*a)+.65*Math.Sin(1.5*a)+.4*Math.Sin(3*a))
+           + clap*Math.Min(1,t*3)*Math.Exp(-.9*t);
+      } else if (curId==7) v=Math.Exp(-3.5*t)*(Math.Sin(2*a)+.6*Math.Sin(3.01*a)+.35*Math.Sin(4.98*a));
+      else if (curId == Chime) v = .64 * Math.Exp(-8*t) * (Math.Sin(3*a) + .36*Math.Sin(4*a));
       else if (curId == 0) v = (Math.Sin(a) + 0.56 * Math.Sin(2 * a) + 0.36 * Math.Sin(3 * a) * Math.Exp(-14 * t)) * Math.Exp(-7.2 * t);
       else if (curId == 2) v = 0.55 * (Math.Sin(a) + Math.Sin(a * 1.008)) + 0.25 * Math.Sin(3 * a);
       else for (int j = 1; j < 10; j++) {
        double h = hz * j;
        v += Math.Sin((a + 0.16 * Math.Sin(33 * t)) * j) * (0.48 / j + 0.4 * Math.Exp(-Math.Pow((h - 730) / 175, 2)) + 0.2 * Math.Exp(-Math.Pow((h - 1190) / 190, 2)));
       }
-      double sample = gain * v * Math.Min(1, t * (curId == 0 ? 420 : 35)) * Math.Min(1, (0.4 - t) * 5);
+      double sample = gain * v * Math.Min(1, t * (curId == 0 ? 420 : 35)) * Math.Min(1, (n/24000.0 - t) * 5);
       w.Write((short)Math.Max(-32767, Math.Min(32767, sample)));
      }
     }
@@ -459,21 +465,24 @@ partial class Band {
   string[] facingLabels = { "智能朝向", "朝左", "朝右" };
   for (int i = 0; i < 3; i++) {
    FacingMode mode = (FacingMode)i;
-   bool selected = mode == facingMode;
-   facingRow.Children.Add(TrayButton(facingLabels[i], i == 0 ? 100 : 87, 28, delegate {
-    facingMode = mode;
-    Save();
-    RefreshTrayMenu();
-   }, selected ? "#E4D6FF" : "#00FFFFFF", selected ? "#7644BF" : "#44354F"));
+   bool selected = !HasCustomFacing() && mode == facingMode;
+   facingRow.Children.Add(TrayButton(facingLabels[i], i == 0 ? 100 : 87, 28, () => SetGlobalFacing(mode), selected ? "#E4D6FF" : "#00FFFFFF", selected ? "#7644BF" : "#44354F"));
   }
   stack.Children.Add(new Border { Child = facingRow, Background = Ink("#F6F0FC"),
    CornerRadius = new CornerRadius(11), Margin = new Thickness(0, 5, 0, 0) });
+  var members = TrayRow(0);
+  for (int i=0; i<6; i++) {
+   int r = order[i];
+   bool custom = memberFacing[r] != FacingMode.Smart;
+   string arrow = WantRight(r,FacingSeat(r),ensembleCount) ? "→" : "←";
+   var button = TrayButton(names[r]+arrow,44,24,() => ToggleMemberFacing(r),
+    custom ? "#E4D6FF" : "#00FFFFFF", custom ? "#7644BF" : "#44354F");
+   button.Margin = new Thickness(i==0 ? 0 : 2,2,0,0);
+   members.Children.Add(button);
+  }
+  stack.Children.Add(members);
   AddCompanionRows(stack);
-  stack.Children.Add(TrayRow(6,
-   TrayButton("⏰ 提醒我",134,28,AfterTrayClose(OpenReminders),"#EEE5FF","#653AA8"),
-   companionBubble.IsHitTestVisible ?
-    TrayButton("✓ 收起当前提醒",134,28,DismissAlert,"#FFF1DF","#8F4A10") :
-    TrayButton(ensembleCount>1?"排排坐整齐":"回右下角",134,28,Home)));
+  AddUtilityRows(stack);
   var size = Label("尺寸 " + side,12,"#655573");
   size.Width = 154;
   size.TextAlignment = TextAlignment.Center;

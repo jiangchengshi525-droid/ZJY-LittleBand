@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Reflection;
 using System.Windows;
@@ -22,6 +22,8 @@ partial class Band {
 
  BitmapSource[] full = new BitmapSource[6], walk = new BitmapSource[6];
  static readonly Rect box = new Rect(0, 0, 1254, 1254);
+ static readonly Rect tallFreeBox = new Rect(0, -146, 1254, 1400);
+ static readonly Geometry tallFreeBoxGeo = FrozenRect(0, -146, 1254, 1400);
  static readonly RectangleGeometry boxGeo = FrozenRect(0, 0, 1254, 1254);
 
  static Geometry FrozenGeo(string path) {
@@ -92,7 +94,7 @@ partial class Band {
   brush.Freeze();
   return brush;
  }
- static Geometry accBodyWithout, sitAccBodyWithout;
+ static Geometry accBodyWithout, accBodyWithoutTall, sitAccBodyWithout;
 
  // ---- Singers (id=1, 3, 4, 5): WHOLE microphone + hand lowering smoothly away from the mouth ----
  static readonly Geometry[] micHandCut = {
@@ -137,6 +139,7 @@ partial class Band {
  static readonly int[] mx = { 0, 664, 0, 698, 546, 714 };
  static readonly int[] my = { 0, 474, 0, 540, 514, 534 };
 
+ static Geometry[] bodyNoMicTall = new Geometry[6];
  static Geometry[] bodyNoMic = new Geometry[6];
  static Geometry[] facePatchClip = new Geometry[6];
  static Geometry[] torsoPatchClip = new Geometry[6];
@@ -179,6 +182,8 @@ partial class Band {
   sitAccExcl.Freeze();
   accBodyWithout = new CombinedGeometry(GeometryCombineMode.Exclude, boxGeo, accExcl);
   accBodyWithout.Freeze();
+  accBodyWithoutTall = new CombinedGeometry(GeometryCombineMode.Exclude, tallFreeBoxGeo, accExcl);
+  accBodyWithoutTall.Freeze();
   sitAccBodyWithout = new CombinedGeometry(GeometryCombineMode.Exclude, sitAccBoxGeo, sitAccExcl);
   sitAccBodyWithout.Freeze();
 
@@ -188,6 +193,8 @@ partial class Band {
     var ex = new CombinedGeometry(GeometryCombineMode.Exclude, boxGeo, micHandCut[i]);
     ex.Freeze();
     bodyNoMic[i] = ex;
+    bodyNoMicTall[i] = new CombinedGeometry(GeometryCombineMode.Exclude, tallFreeBoxGeo, micHandCut[i]);
+    bodyNoMicTall[i].Freeze();
     // ONLY fill skin inside the intersection of (old mic+hand) AND (real jawline)!
     var fp = new CombinedGeometry(GeometryCombineMode.Intersect, micHandCut[i], faceClip[i]);
     fp.Freeze();
@@ -276,9 +283,11 @@ partial class Band {
   g.Pop();
  }
 
- void Singer(DrawingContext g, int id, double micMove, double mouthOpen) {
+ void Singer(DrawingContext g, int id, double micMove, double mouthOpen, ImageSource sprite = null, bool tallFree = false) {
+  var body = sprite ?? full[id];
+  Rect bounds = tallFree ? tallFreeBox : box;
   if (micMove < 0.002 && mouthOpen < 0.002) {
-   g.DrawImage(full[id], box);
+   g.DrawImage(body, bounds);
    return;
   }
   var b = full[id];
@@ -294,8 +303,8 @@ partial class Band {
   g.Pop();
 
   // 2. Original body excluding old mic+hand cleanly overlays the edges of both backing patches
-  g.PushClip(bodyNoMic[id]);
-  g.DrawImage(b, box);
+  g.PushClip(tallFree ? bodyNoMicTall[id] : bodyNoMic[id]);
+  g.DrawImage(body, bounds);
   g.Pop();
 
   // 3. Expressive singing mouth revealed cleanly once the whole mic drops below the lip line
@@ -315,26 +324,28 @@ partial class Band {
   Layer(g, b, micHandCut[id], tr);
  }
 
- void Reeds(DrawingContext g, double pull) {
-  Accordion(g, pull, false);
+ void Reeds(DrawingContext g, double pull, ImageSource sprite = null, bool tallFree = false) {
+  Accordion(g, pull, false, sprite ?? full[2], tallFree);
  }
 
- void ReedsSitBar(DrawingContext g, double pull) {
-  Accordion(g, pull, true);
+ void ReedsSitBar(DrawingContext g, double pull, BitmapSource sprite) {
+  Accordion(g, pull, true, sprite);
  }
 
- void Accordion(DrawingContext g, double pull, bool sit) {
-  ImageSource src = sit ? sitBar[2] : full[2];
+ void Accordion(DrawingContext g, double pull, bool sit, ImageSource src, bool tallFree = false) {
   Rect rect = sit ? sitAccRect : box;
+  ImageSource body = src;
+  if (tallFree) src = full[2]; // Animated folds use the original square coordinates.
+  Rect bounds = tallFree ? tallFreeBox : rect;
   if (Math.Abs(pull) < 0.004) {
-   g.DrawImage(src, rect);
+   g.DrawImage(body, bounds);
    return;
   }
   double dx = (sit ? 54.0 : 72.0) * pull;
   double sx = 1.0 + dx / (sit ? 185.0 : 240.0);
   g.DrawGeometry(accBacking, null, sit ? sitAccInset : accInset);
-  g.PushClip(sit ? sitAccBodyWithout : accBodyWithout);
-  g.DrawImage(src, rect);
+  g.PushClip(sit ? sitAccBodyWithout : tallFree ? accBodyWithoutTall : accBodyWithout);
+  g.DrawImage(body, bounds);
   g.Pop();
 
   g.PushClip(sit ? sitAccMovingSide : accMovingSide);
@@ -521,28 +532,39 @@ partial class Band {
  };
 
  // Cache the two fixed cutouts in source coordinates. Mouth, pivot and blink stay live.
- readonly BitmapSource[] singerBody=new BitmapSource[6], singerHand=new BitmapSource[6];
+ // A baked sprite owns both cached layers, including during ensemble preloading.
+ readonly System.Collections.Generic.Dictionary<BitmapSource,BitmapSource[]> singerLayers =
+  new System.Collections.Generic.Dictionary<BitmapSource,BitmapSource[]>();
+ BitmapSource SittingSprite(int r,bool alt) {
+  var set=EnsureAccessoryArt(AccessoryForRole(r));
+  return set==null ? null : (alt ? set.alt[r] : set.sit[r]);
+ }
  BitmapSource SingerLayer(int r,bool hand) {
-  var cache=hand?singerHand:singerBody;
-  if(cache[r]!=null) return cache[r];
+  return SingerLayer(r,hand,SittingSprite(r,false) ?? sitBar[r]);
+ }
+ BitmapSource SingerLayer(int r,bool hand,BitmapSource sprite) {
+  BitmapSource[] cache;
+  if(!singerLayers.TryGetValue(sprite,out cache)) singerLayers[sprite]=cache=new BitmapSource[2];
+  int index=hand ? 1 : 0;
+  if(cache[index]!=null) return cache[index];
   var visual=new DrawingVisual();
   using(var g=visual.RenderOpen()) {
    g.PushTransform(new ScaleTransform(.5,.5));
-   if(hand) DrawSingerHand(g,r); else DrawSingerBody(g,r);
+   if(hand) DrawSingerHand(g,r,sprite); else DrawSingerBody(g,r,sprite);
    g.Pop();
   }
   var layer=new RenderTargetBitmap(512,640,96,96,PixelFormats.Pbgra32);
   layer.Render(visual);
   layer.Freeze();
-  return cache[r]=layer;
+  return cache[index]=layer;
  }
- void DrawSingerHand(DrawingContext g,int r) {
+ void DrawSingerHand(DrawingContext g,int r,BitmapSource sprite) {
   g.PushClip(sitMicHandCut[r]);
-  g.DrawImage(sitBar[r],sitAccRect);
+  g.DrawImage(sprite,sitAccRect);
   g.Pop();
  }
- void DrawSingerBody(DrawingContext g,int r) {
-  var b=sitBar[r];
+ void DrawSingerBody(DrawingContext g,int r,BitmapSource sprite) {
+  var b=sprite;
   g.DrawGeometry(sitTorsoBackFill[r],null,sitTorsoPatchClip[r]);
   if(r==3) {
    g.PushClip(sitTorsoPatchClip[r]);
@@ -560,12 +582,12 @@ partial class Band {
   g.DrawImage(b,sitAccRect);
   g.Pop();
  }
- void SingerSitBar(DrawingContext g,int r,double sing,double mouth) {
-  var b=sitBar[r];
+ void SingerSitBar(DrawingContext g,int r,double sing,double mouth,BitmapSource sprite) {
+  var b=sprite;
   if(sing<.002 && mouth<.002) { g.DrawImage(b,sitAccRect); return; }
   double move=Ease(sing);
-  if(ensembleCount>1) g.DrawImage(SingerLayer(r,false),sitAccRect);
-  else DrawSingerBody(g,r);
+  if(ensembleCount>1) g.DrawImage(SingerLayer(r,false,sprite),sitAccRect);
+  else DrawSingerBody(g,r,sprite);
   double lip=Ease((move-.18)/.52)*Math.Max(.35,mouth);
   if(lip>.02) {
    double x=sitMx[r], y=sitMy[r], w=8+2*mouth, h=Math.Max(2,10*lip);
@@ -574,16 +596,16 @@ partial class Band {
   }
   g.PushTransform(new TranslateTransform(move*sitMicShiftX[r],move*sitMicShiftY[r]));
   g.PushTransform(new RotateTransform(move*sitMicAngle[r],sitMicPivotX[r],sitMicPivotY[r]));
-  if(ensembleCount>1) g.DrawImage(SingerLayer(r,true),sitAccRect);
-  else DrawSingerHand(g,r);
+  if(ensembleCount>1) g.DrawImage(SingerLayer(r,true,sprite),sitAccRect);
+  else DrawSingerHand(g,r,sprite);
   g.Pop(); g.Pop();
  }
 
  static readonly Geometry sitStrumCut=FrozenGeo("M242,653 Q261,615 302,616 L329,635 Q379,638 396,654 L423,660 403,687 398,684 Q385,710 356,719 Q338,715 303,682Z");
  static readonly Geometry sitStrumHand=FrozenGeo("M245,653 Q264,616 301,618 L329,638 Q378,639 395,656 L420,660 402,684 398,682 Q386,696 381,697 Q374,704 368,704 Q360,716 349,711 L307,678Z");
 
- void InstrumentSitBar(DrawingContext g,double elapsed,double a) {
-  var b=sitBar[0];
+ void InstrumentSitBar(DrawingContext g,double elapsed,double a,BitmapSource sprite) {
+  var b=sprite;
   g.DrawImage(b,sitAccRect);
   if(elapsed>=.85) return;
   g.PushClip(sitStrumCut);
@@ -682,9 +704,12 @@ partial class Band {
   if(sit) {
    g.PushTransform(sitScale);
    bool alt = useAlt && sitBarAlt[roleId] != null;
-   BitmapSource sprite = alt ? sitBarAlt[roleId] : sitBar[roleId];
+   BitmapSource sprite = SittingSprite(roleId,alt);
+   bool baked = sprite != null;
+   if (!baked) sprite = alt ? sitBarAlt[roleId] : sitBar[roleId];
    Matrix groove = alt ? AltPerformance(roleId, strumElapsed, strumAngle, bellows, sing, mouth, performanceTime) : Matrix.Identity;
    if (!groove.IsIdentity) g.PushTransform(new MatrixTransform(groove));
+   DrawLivingBackdrop(g,roleId,alt,true,false);
    bool swing = Math.Abs(legSwing) > .004;
    if (swing) {
     int key = SwingSteps + (int)Math.Round(Clamp(legSwing) * SwingSteps);
@@ -697,27 +722,35 @@ partial class Band {
     g.PushClip(sitUpperClip);
    }
    if(alt) g.DrawImage(sprite,sitAccRect);
-   else if(roleId==0) InstrumentSitBar(g,strumElapsed,strumAngle);
-   else if(roleId==2) ReedsSitBar(g,bellows);
-   else SingerSitBar(g,roleId,sing,mouth);
+   else if(roleId==0) InstrumentSitBar(g,strumElapsed,strumAngle,sprite);
+   else if(roleId==2) ReedsSitBar(g,bellows,sprite);
+   else SingerSitBar(g,roleId,sing,mouth,sprite);
    if(swing) g.Pop();
    if(blinkClose>.015) {
     if(alt) DrawLids(g,sitAltEyeOverlays[roleId],blinkClose);
     else DrawSitBarBlink(g,roleId,blinkClose);
    }
-   DrawAccessory(g,roleId,alt,true,false);
+   if (!baked) DrawAccessory(g,roleId,alt,true,false);
    DrawExpression(g,roleId,alt ? sitAltEyeOverlays[roleId] : sitEyeOverlays[roleId],expression,alt,false);
+   DrawLivingProps(g,roleId,alt,true,false);
    if (!groove.IsIdentity) g.Pop();
   } else {
    g.PushTransform(new ScaleTransform(N/1254.0,N/1254.0));
+   var accessory = AccessoryForRole(roleId);
+   var set = EnsureAccessoryArt(accessory);
+   var sprite = set==null ? null : set.full[roleId];
+   bool baked = sprite != null;
+   DrawLivingBackdrop(g,roleId,false,false,false);
+   bool tallFree = baked && (accessory == AccessoryMode.BirthdayStar || accessory == AccessoryMode.Xmas || accessory == AccessoryMode.Party);
    if(roleId==0) {
-    g.DrawImage(full[0],box);
+    g.DrawImage(sprite ?? full[0], tallFree ? tallFreeBox : box);
     if(strumElapsed<.85) Instrument(g,strumElapsed,strumAngle);
-   } else if(roleId==2) Reeds(g,bellows);
-   else Singer(g,roleId,sing,mouth);
+   } else if(roleId==2) Reeds(g,bellows,sprite,tallFree);
+   else Singer(g,roleId,sing,mouth,sprite,tallFree);
    if(blinkClose>.015) DrawSeatBlink(g,roleId,blinkClose);
-   DrawAccessory(g,roleId,false,false,false);
+   if (!baked) DrawAccessory(g,roleId,false,false,false);
    DrawExpression(g,roleId,seatEyeOverlays[roleId],expression,false,true);
+   DrawLivingProps(g,roleId,false,false,false);
   }
   g.Pop();
  }
@@ -739,7 +772,7 @@ partial class Band {
   double f=time-phrase;
   double mouth=time>=0 && f>=0 && f<.40 ? Ease(f/.075)*(1-Ease((f-.16)/.22)) : 0;
   double blink=time>=0 && id!=1 ? UpdateBlink(time,headPat) : 0;
-  bool useAlt = frameIsSit && UseAltSit(id, WantRight(0,1));
+  bool useAlt = frameIsSit && UseAltSit(id, WantRight(id,0,1));
   double legSwing = frameIsSit ? Math.Round(soloIdle.swing * SwingSteps) / SwingSteps : 0;
   blink = Math.Max(blink, soloIdle.lids);
   double bPos = time >= 0 ? bellowsPos : 0;
@@ -1005,6 +1038,42 @@ partial class Band {
  bool posesInitialized;
  static readonly double[] lookShift = { -.004, .004, -.008, .013, -.015, -.012 };
 
+ sealed class SeasonalArt {
+  public readonly BitmapSource[] full=new BitmapSource[6], sit=new BitmapSource[6], alt=new BitmapSource[6];
+  public SeasonalArt(string suffix) {
+   for(int i=0;i<6;i++) {
+    full[i]=ReadArt("pet"+suffix+i,560);
+    sit[i]=ReadArt("sitbar"+suffix+i,i==2 ? 560 : 768);
+    alt[i]=ReadArt("sitbaralt"+suffix+i,560);
+   }
+  }
+ }
+ readonly SeasonalArt[] seasonal = new SeasonalArt[(int)AccessoryMode.BirthdayStar+1];
+ SeasonalArt EnsureAccessoryArt(AccessoryMode mode) {
+  int key=(int)mode;
+  if(seasonal[key]!=null) return seasonal[key];
+  string suffix;
+  switch(mode) {
+   case AccessoryMode.Xmas: suffix="xmas"; break;
+   case AccessoryMode.Cny: suffix="cny"; break;
+   case AccessoryMode.Party: suffix="party"; break;
+   case AccessoryMode.BirthdayStar: suffix="bstar"; break;
+   default: return null;
+  }
+  return seasonal[key]=new SeasonalArt(suffix);
+ }
+ void SetAccessory(AccessoryMode mode,int birthdayRole) {
+  currentAccessory=mode;
+  currentBirthdayRole=birthdayRole;
+  for(int i=0;i<seasonal.Length;i++) {
+   if(seasonal[i]==null || i==(int)mode) continue;
+   if(mode==AccessoryMode.Party && birthdayRole>=0 && i==(int)AccessoryMode.BirthdayStar) continue;
+   // Singer layers are keyed by the source sprite and would keep it alive.
+   foreach(var sprite in seasonal[i].sit) singerLayers.Remove(sprite);
+   foreach(var sprite in seasonal[i].alt) singerLayers.Remove(sprite);
+   seasonal[i]=null;
+  }
+ }
  BitmapSource[] sitBarAlt = new BitmapSource[6];
  static readonly bool[] defaultFacesRight = { true, false, true, true, true, true };
  static bool UseAltSit(int roleId, bool wantFaceRight) { return wantFaceRight != defaultFacesRight[roleId]; }
@@ -1015,10 +1084,17 @@ partial class Band {
  void InitPoses() {
   if (posesInitialized) return;
   posesInitialized = true;
-  accXmas = ReadArt("acc_xmas",256);
+  umbrella=ReadArt("prop_umbrella",384);
+  earmuffs=ReadArt("prop_earmuffs",384);
+  popsicle=ReadArt("prop_popsicle",384);
+  coffee=ReadArt("prop_coffee",384);
+  lamp=ReadArt("prop_lamp",384);
+  accXmas = ReadArt("acc_xmas",384);
   accCny = ReadArt("acc_cny",256);
   accParty = ReadArt("acc_party",256);
-  currentAccessory = ResolveAccessory(accessoryMode,DateTime.Now);
+  accBStar = ReadArt("acc_bstar",384);
+  var today = DateTime.Now;
+  SetAccessory(ResolveAccessory(accessoryMode,today),BirthdayRoleOn(today));
   var asm = Assembly.GetExecutingAssembly();
   var allRes = asm.GetManifestResourceNames();
   for (int i = 0; i < 6; i++) {
@@ -1308,7 +1384,7 @@ partial class Band {
      g.PushTransform(new ScaleTransform(scale, scale));
      g.PushTransform(new TranslateTransform(-crop.X, -crop.Y));
      g.PushClip(new RectangleGeometry(crop));
-     Accordion(g, pulls[i], row == 1);
+     if (row == 1) ReedsSitBar(g, pulls[i], sitBar[2]); else Reeds(g, pulls[i]);
      g.Pop(); g.Pop(); g.Pop(); g.Pop();
     }
    }
@@ -1430,41 +1506,77 @@ partial class Band {
 
 
 partial class Band {
- BitmapSource accXmas, accCny, accParty;
+ BitmapSource accXmas, accCny, accParty, accBStar;
  static readonly int[,] hatPlacement = {
   {508,128,415,-6},{522,126,425,5},{520,126,410,-4},{585,134,420,-4},{580,126,415,5},{548,122,405,-5}
  };
- static readonly int[,] scarfPlacement = {
-  {510,552,295,0},{465,556,295,0},{528,556,295,0},{596,568,280,4},{588,556,285,-3},{548,540,285,0}
+ static readonly bool[] freeFacesRight = { true, true, true, true, false, true };
+ static readonly bool[] sleepFacesRight = { true, false, true, true, true, true };
+ static readonly int[,] xmasSit = {
+  {410,146,570,-16},{522,142,570,11},{456,145,555,-15},{486,148,585,-14},{482,146,575,-15},{452,142,565,-16}
  };
- static readonly int[,] partyPlacement = {
-  {535,84,275,-8},{545,82,275,8},{538,82,270,-6},{600,88,275,-6},{552,84,275,-8},{554,78,270,8}
+ static readonly int[,] xmasSitAlt = {
+  {502,142,555,15},{498,146,565,-13},{560,145,535,15},{546,146,580,14},{540,144,565,14},{564,142,555,16}
+ };
+ static readonly int[,] xmasFree = {
+  {420,178,795,-17},{419,154,815,-14},{416,173,800,-16},{397,183,835,-15},{841,176,835,11},{442,170,825,-18}
+ };
+ static readonly int[,] xmasSleep = {
+  {410,146,570,-16},{514,142,550,10},{470,142,535,-15},{472,144,560,-14},{480,142,550,-15},{444,140,540,-16}
+ };
+ static readonly int[,] scarfSit = {
+  {448,539,265,-5},{488,531,246,4},{501,529,230,-4},{513,557,215,-3},{535,541,252,-4},{470,513,209,-3}
+ };
+ static readonly int[,] scarfSitAlt = {
+  {432,548,254,4},{541,534,248,-4},{494,528,230,4},{511,557,215,3},{485,540,252,4},{551,513,209,3}
+ };
+ static readonly int[,] scarfFree = {
+  {565,701,350,-5},{597,679,338,-5},{584,688,334,-5},{593,727,350,-5},{689,689,356,4},{607,705,346,-6}
+ };
+ static readonly int[,] scarfSleep = {
+  {450,541,264,-3},{506,578,252,-7},{511,530,229,-3},{536,574,250,-2},{524,545,252,3},{492,543,246,-6}
+ };
+ static readonly int[,] bstarSleep = {
+  {507,107,578,-5},{395,113,552,-4},{580,108,548,0},{591,112,572,3},{609,130,549,12},{554,110,533,-7}
+ };
+ static readonly int[,] partySleep = {
+  {386,84,292,-27},{496,97,288,0},{461,85,275,-26},{455,87,293,-24},{495,87,280,-7},{446,91,275,-32}
  };
  static readonly int[] altCorrection = {-102,48,10,-20,1,14};
  static readonly int[] freeCenter = {605,512,600,630,620,625};
- static readonly int[] freeCollar = {590,582,580,608,553,560};
- static readonly int[] sleepCenter = {420,491,475,463,480,465};
  void DrawAccessory(DrawingContext g,int r,bool alt,bool sit,bool asleep) {
-  if (currentAccessory == AccessoryMode.None) return;
-  bool scarf = currentAccessory == AccessoryMode.Cny, party = currentAccessory == AccessoryMode.Party;
-  BitmapSource image = scarf ? accCny : party ? accParty : accXmas;
-  if (image == null) return;
-  int[,] table = scarf ? scarfPlacement : party ? partyPlacement : hatPlacement;
-  double x = table[r,0], y = table[r,1], size = table[r,2], angle = table[r,3];
-  if (asleep) {
-   x = sleepCenter[r] + (scarf ? 22 : 0);
-   if (scarf) y = 527;
-  } else if (!sit) {
-   x = freeCenter[r]; y = scarf ? freeCollar[r] : party ? 34 : 80;
-   size *= 1.23;
-  } else if (alt) {
-   x = 1024 - x + altCorrection[r];
-   angle = -angle;
+  BitmapSource image;
+  int[,] table;
+  switch (AccessoryForRole(r)) {
+   case AccessoryMode.Xmas:
+    image = accXmas;
+    table = asleep ? xmasSleep : !sit ? xmasFree : alt ? xmasSitAlt : xmasSit;
+    break;
+   case AccessoryMode.Cny:
+    image = accCny;
+    table = asleep ? scarfSleep : !sit ? scarfFree : alt ? scarfSitAlt : scarfSit;
+    break;
+   case AccessoryMode.BirthdayStar:
+    if (!asleep) return;
+    image = accBStar;
+    table = bstarSleep;
+    break;
+   case AccessoryMode.Party:
+    if (!asleep) return;
+    image = accParty;
+    table = partySleep;
+    break;
+   default: return;
   }
-  g.PushTransform(new RotateTransform(angle,x,y));
-  if (alt) g.PushTransform(new ScaleTransform(-1,1,x,y));
-  g.DrawImage(image,new Rect(x-size/2,y-size/2,size,size));
-  if (alt) g.Pop();
+  if (image == null) return;
+  bool facesRight = asleep ? sleepFacesRight[r] : !sit ? freeFacesRight[r] : (alt ? !defaultFacesRight[r] : defaultFacesRight[r]);
+  double size = table[r,2];
+  g.PushTransform(new TranslateTransform(table[r,0],table[r,1]));
+  g.PushTransform(new RotateTransform(table[r,3]));
+  if (!facesRight) g.PushTransform(new ScaleTransform(-1,1));
+  g.DrawImage(image,new Rect(-size/2,-size/2,size,size));
+  if (!facesRight) g.Pop();
+  g.Pop();
   g.Pop();
  }
 
@@ -1526,10 +1638,15 @@ partial class Band {
     g.Pop();
     return;
    }
+   if (Source==band.sleepArt[r]) {
+    g.PushTransform(new ScaleTransform(Width/1024,Height/1280));
+    band.DrawLivingBackdrop(g,r,false,true,true);
+    g.Pop();
+   }
    base.OnRender(g);
    if (Source==null) return;
    g.PushTransform(new ScaleTransform(Width/1024,Height/1280));
-   if (Source==band.sleepArt[r]) band.DrawAccessory(g,r,false,true,true);
+   if (Source==band.sleepArt[r]) { band.DrawAccessory(g,r,false,true,true); band.DrawLivingProps(g,r,false,true,true); }
    if (Source==band.liftArt[r] && band.poutShown) {
     g.PushTransform(new TranslateTransform(32,-5));
     band.DrawExpression(g,r,sitEyeOverlays[r],Emote.Pout,false,false);
@@ -1540,3 +1657,83 @@ partial class Band {
  }
 }
 
+partial class Band {
+ BitmapSource umbrella,earmuffs,popsicle,coffee,lamp;
+ static readonly int[,] earX={
+  {430,516,479,495,510,485},{478,508,539,532,519,543},
+  {575,530,570,596,652,618},{426,516,463,474,486,460}
+ };
+ // The far cushion belongs behind the face. Only the near cushion and
+ // the top of the headband pass in front of the sprite.
+ void DrawEarLayer(DrawingContext g,int r,bool alt,bool sit,bool asleep,bool front) {
+  if(activeWeather!=WeatherMode.Cold) return;
+  AccessoryMode hat=AccessoryForRole(r);
+  if(hat!=AccessoryMode.None && hat!=AccessoryMode.Cny) return;
+  int row=asleep?3:!sit?2:alt?1:0;
+  double size=(r==3?615:574)*(sit?1:1.3);
+  double x=earX[row,r],y=asleep?20:-18;
+  bool right=asleep?sleepFacesRight[r]:!sit?freeFacesRight[r]:alt?!defaultFacesRight[r]:defaultFacesRight[r];
+  var dest=new Rect(x-size/2,y,size,size);
+  if(front) {
+   var near=new RectangleGeometry(new Rect(right?dest.Left:x,y,size*.5,size));
+   var arch=new RectangleGeometry(new Rect(dest.Left,y,size,size*.30));
+   g.PushClip(new CombinedGeometry(GeometryCombineMode.Union,near,arch));
+  }
+  g.DrawImage(earmuffs,dest);
+  if(front) g.Pop();
+ }
+ void DrawLivingBackdrop(DrawingContext g,int r,bool alt,bool sit,bool asleep) {
+  DrawEarLayer(g,r,alt,sit,asleep,false);
+  if(activeWeather!=WeatherMode.Rain) return;
+  // Keep the handle behind the instruments as it approaches the shoulder.
+  double scale=sit?1:1.22;
+  bool right=asleep?sleepFacesRight[r]:!sit?freeFacesRight[r]:alt?!defaultFacesRight[r]:defaultFacesRight[r];
+  double cx=right?(sit?1024:1254)-124*scale:124*scale;
+  g.PushTransform(new RotateTransform(right?-16:16,cx,290*scale));
+  g.DrawImage(umbrella,new Rect(cx-254*scale,-82*scale,508*scale,508*scale));
+  g.Pop();
+ }
+ void DrawLivingProps(DrawingContext g,int r,bool alt,bool sit,bool asleep) {
+  DrawEarLayer(g,r,alt,sit,asleep,true);
+  double scale=sit?1:1.22;
+  bool right=asleep?sleepFacesRight[r]:!sit?freeFacesRight[r]:alt?!defaultFacesRight[r]:defaultFacesRight[r];
+  double edge=sit?1024:1254,foot=sit?850:1135;
+  if(activeWeather==WeatherMode.Hot) {
+   double w=236*1.18*scale;
+   g.DrawImage(popsicle,new Rect(right?edge-w*.78:-w*.22,foot-w,w,w));
+  }
+  if(routine==Routine.Morning || routine==Routine.Night) {
+   double w=(routine==Routine.Morning?233:280)*1.18*scale;
+   g.DrawImage(routine==Routine.Morning?coffee:lamp,new Rect(right?w*.08:edge-w*1.08,foot-w,w,w));
+  }
+  if(r==fiveRole && clock.Elapsed.TotalSeconds-fiveAt<.8) {
+   pId=-1;
+   for(int i=0;i<5;i++) {
+    double sx=i%2==0?125:edge-125,sy=96+i*121;
+    g.DrawLine(new Pen(Brushes.Gold,17),new Point(sx-38,sy),new Point(sx+38,sy));
+    g.DrawLine(new Pen(Brushes.Gold,17),new Point(sx,sy-42),new Point(sx,sy+42));
+   }
+  }
+ }
+ void RenderLiving() {
+  fiveRole=-1; // Keep the prop sheet independent of the preceding high-five test.
+  var v=new DrawingVisual();
+  using(var g=v.RenderOpen()) {
+   g.DrawRectangle(Ink("#FFF9EF"),null,new Rect(0,0,1080,832));
+   for(int i=0;i<6;i++) {
+    int r=new[]{0,2,4,3,1,5}[i];
+    activeWeather=new[]{WeatherMode.Rain,WeatherMode.Cold,WeatherMode.Cold,WeatherMode.Hot,WeatherMode.Off,WeatherMode.Off}[i];
+    routine=i==4?Routine.Morning:i==5?Routine.Night:Routine.None;
+    SetAccessory(i==2?AccessoryMode.Xmas:AccessoryMode.None,-1);
+    g.PushTransform(new TranslateTransform(32+360*(i%3),30+416*(i/3)));
+    g.PushTransform(new ScaleTransform(.8,.8));
+    if(i==5) {
+     g.PushTransform(sitScale); DrawLivingBackdrop(g,r,false,true,true); g.DrawImage(sleepArt[r],sitAccRect);
+     DrawLivingProps(g,r,false,true,true); g.Pop();
+    } else RenderRoleFrame(g,r,i!=3,2,0,0,0,0,0,i==4);
+    g.Pop(); g.Pop();
+   }
+  }
+  Snapshot636(v,1080,832,"living_check.png");
+ }
+}

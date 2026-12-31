@@ -32,7 +32,7 @@ partial class Band {
  bool draggingEnsemble;
  double dragEnsembleStartLeft, dragEnsembleStartScreenX;
 
- bool IsMenuOpen { get { return chooser != null || trayMenu != null || (reminderDialog != null && reminderDialog.IsActive); } }
+ bool IsMenuOpen { get { return (utilityDialog != null && utilityDialog.IsVisible) || chooser != null || trayMenu != null || (reminderDialog != null && reminderDialog.IsActive); } }
 
  static FormattedText[] zGlyphCache;
  static FormattedText heartGlyph, starGlyph;
@@ -104,7 +104,9 @@ partial class Band {
   if (wide) return;
   int next = NormalizeCount(count);
   bool wasMulti = ensembleCount > 1;
+  CancelScene();
   ensembleCount = next;
+  if(next==6 && !ensemble6Seen) { ensemble6Seen=true; Progress636(); }
   pairAt = -10; nextPair = 0;
   ensembleNoteCursor = 0;
   foodSeat = null;
@@ -264,7 +266,7 @@ partial class Band {
  int pairSeat;
  bool wave = true;
  void UpdatePair(double t) {
-  if (!IdleAllowed || t - lastInteract <= 4) { pairAt = -10; return; }
+  if (sceneA>=0 || curtain!=null || !IdleAllowed || t - lastInteract <= 4) { pairAt = -10; return; }
   if (nextPair == 0) nextPair = lastInteract + 32 + random.NextDouble() * 18;
   if (t >= nextPair) {
    nextPair = t + 32 + random.NextDouble() * 18;
@@ -292,7 +294,7 @@ partial class Band {
   UpdatePair(t);
   double bite = Chew(t);
 
-  if (hasCursor && !through && !sleepingNow) {
+  if (hasCursor && !through && !sleepingNow && !armed && !draggingEnsemble) {
    Seat hover = SeatAtX(curWinX);
    if (hover != null) {
     double hy = SeatY - h * 845.0 / 1280.0 + h * 0.23;
@@ -327,7 +329,7 @@ partial class Band {
    g.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, Width, Height));
    for (int i = 0; i < seats.Count; i++) {
     Seat s = seats[i];
-    bool alt = UseAltSit(s.id, WantRight(i, ensembleCount));
+    bool alt = UseAltSit(s.id, WantRight(s.id,i,ensembleCount));
     UpdateIdle(s.idle, s, t, alt);
     if (dt > 0) {
      s.heat = Math.Max(0, s.heat - dt * 1.25);
@@ -363,8 +365,10 @@ partial class Band {
      g.PushTransform(new ScaleTransform(1.0 - 0.014 * sbr, 1.0 + 0.018 * sbr));
      g.PushTransform(new TranslateTransform(-w / 2, -h * 845.0 / 1280));
      g.PushTransform(new ScaleTransform(w / 1024, w / 1024));
+     DrawLivingBackdrop(g,s.id,false,true,true);
      g.DrawImage(sleepArt[s.id], sitAccRect);
      DrawAccessory(g, s.id, false, true, true);
+     DrawLivingProps(g,s.id,false,true,true);
      g.Pop(); g.Pop();
      g.Pop(); g.Pop(); g.Pop();
 
@@ -465,11 +469,23 @@ partial class Band {
   for (int r = 0; r < 6; r++)
    if (sitBarAlt[r] == null || UseAltSit(r,true) != (r == 1) || UseAltSit(r,false) != (r != 1))
     throw new Exception("Facing art " + r);
-  facingMode = FacingMode.Right;
-  Save();
+  SetGlobalFacing(FacingMode.Right);
+  ToggleMemberFacing(2);
+  if (WantRight(2,0,6) || !WantRight(3,5,6)) throw new Exception("Member override");
   string[] lines = File.ReadAllLines(prefs);
-  if (lines.Length != 16 || lines[8] != "2" || ReadFacing(lines) != FacingMode.Right)
-   throw new Exception("Facing save");
+  if (lines.Length != 17 || lines[8] != "2" || ReadFacing(lines) != FacingMode.Right ||
+      lines[16] != "0,0,1,0,0,0") throw new Exception("Facing save");
+  Array.Resize(ref lines,16);
+  ReadMemberFacing(lines,memberFacing);
+  if (HasCustomFacing()) throw new Exception("Legacy member facing");
+  ReadMemberFacing(File.ReadAllLines(prefs),memberFacing);
+  facingMode = FacingMode.Smart;
+  memberFacing[5] = FacingMode.Right;
+  for (int r=0; r<6; r++)
+   if (WantRight(r,r,6) != (r<2 || r==5)) throw new Exception("Mixed facing");
+  for (int r=0; r<6; r++) memberFacing[r] = FacingMode.Left;
+  SetGlobalFacing(FacingMode.Right);
+  if (HasCustomFacing() || !WantRight(5,5,6)) throw new Exception("Facing reset");
   Array.Resize(ref lines, 8);
   File.WriteAllLines(prefs, lines);
   facingMode = ReadFacing(File.ReadAllLines(prefs));
@@ -492,7 +508,7 @@ partial class Band {
     g.DrawRectangle(Ink("#303445"), null, new Rect(0,baseline,1600,115));
     for (int i = 0; i < 6; i++) {
      int r = row == 0 ? defaultOrder[i] : i;
-     bool right = WantRight(i,6);
+     bool right = WantRight(r,i,6);
      if (right != (i < 3)) throw new Exception("Smart seats");
      g.PushTransform(new TranslateTransform(150 + 260*i, baseline));
      g.PushTransform(new RotateTransform(row == 0 && i == 2 ? 5 : row == 0 && i == 3 ? -5 : 0));
@@ -524,7 +540,7 @@ partial class Band {
    lastX = cx;
   }
   string[] lines = File.ReadAllLines(prefs);
-  if (lines.Length != 16 || ReadCount(lines) != 6) throw new Exception("Group save");
+  if (lines.Length != 17 || ReadCount(lines) != 6) throw new Exception("Group save");
   Array.Resize(ref lines, 7);
   File.WriteAllLines(prefs, lines);
   if (ReadCount(File.ReadAllLines(prefs)) != 1) throw new Exception("Legacy settings");

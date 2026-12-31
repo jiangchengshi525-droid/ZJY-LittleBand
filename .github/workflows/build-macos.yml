@@ -6,6 +6,18 @@ on:
       - 'macos/**'
       - '配饰/**'
       - '坐栏反/**'
+      - '坐栏圣诞/**'
+      - '坐栏圣诞反/**'
+      - '坐栏围巾/**'
+      - '坐栏围巾反/**'
+      - '坐栏派对/**'
+      - '坐栏派对反/**'
+      - '坐栏寿星/**'
+      - '坐栏寿星反/**'
+      - '盘腿圣诞/**'
+      - '盘腿围巾/**'
+      - '盘腿派对/**'
+      - '盘腿寿星/**'
       - '.github/workflows/build-macos.yml'
 permissions:
   contents: write
@@ -46,10 +58,10 @@ jobs:
           grep -q x86_64 <<< "$info"
       - uses: actions/upload-artifact@v4
         with:
-          name: LittleBand-macOS-v6.35-beta
+          name: LittleBand-macOS-v6.36-beta
           if-no-files-found: error
           path: |
-            LittleBand-macOS-v6.35-beta.dmg
+            LittleBand-macOS-v6.36-beta.dmg
             macos_sitbar_check.png
             macos_ensemble_check.png
             macos_sleep_check.png
@@ -60,11 +72,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          tag=v6.35-mac-beta
-          title="小小乐队 v6.35 macOS 测试版 (Beta)"
-          notes="原生 Swift 通用测试版，支持 macOS 13 及以上的 Apple Silicon 和 Intel Mac。新增节日配饰、生日互动、投喂、散步、提醒和歌曲识别。剪贴板只检查类型。跟演只读取音频输出设备的运行状态，不录音。全局敲键演奏需要输入监控权限。"
+          tag=v6.36-mac-beta
+          title="小小乐队 v6.36 macOS 测试版 (Beta)"
+          notes="原生 Swift 通用测试版（macOS 13+ Apple Silicon & Intel，375 张内嵌资源）。新增 72 张手绘节日重绘立绘（18 圣诞帽 / 18 红围巾 / 18 六人专属大号派对 / 18 寿星豪华大皇冠，严格仅生日当天主角独享皇冠 + ±1 天节日窗口 + 每人独立朝向），以及 10 项实用与鲜活功能：成员间对话、随机小意外、一天作息道具、天气换装与可选天气提醒（自动天气默认关闭保护隐私，开启后每小时请求 wttr.in）、鼠标靠近击掌、12 枚成就手册、下班剧场幕布谢幕、倒计时、便利贴。剪贴板只检查类型；跟演仅读取音频输出设备运行状态不录音；全局敲键演奏需输入监控权限。"
           assets=(
-            LittleBand-macOS-v6.35-beta.dmg
+            LittleBand-macOS-v6.36-beta.dmg
             macos_sitbar_check.png
             macos_ensemble_check.png
             macos_sleep_check.png

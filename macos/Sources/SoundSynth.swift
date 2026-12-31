@@ -15,7 +15,7 @@ import AppKit
         if let sound = NSSound(data:samples[id]!) { if sound.play() { voices.append(sound); lastSelfSound = now } }
     }
     private func wave(_ id:Int) -> Data {
-        let count = id == 6 ? 33075:11025
+        let count = id == 6 || id == 8 ? 33075:11025
         var data = Data()
         func word<T:FixedWidthInteger>(_ value:T) {
             withUnsafeBytes(of:value.littleEndian) { data.append(contentsOf:$0) }
@@ -24,13 +24,15 @@ import AppKit
         data.append(contentsOf:"WAVEfmt ".utf8); word(UInt32(16)); word(UInt16(1)); word(UInt16(1))
         word(UInt32(22050)); word(UInt32(44100)); word(UInt16(2)); word(UInt16(16))
         data.append(contentsOf:"data".utf8); word(UInt32(2*count))
-        let f:Double = [196,247,294,330,392,440,880,660][id]
+        let f:Double = [196,247,294,330,392,440,880,660,196][id]
         for i in 0..<count {
             let t = Double(i)/22050, a = t*2*Double.pi*f
             var v:Double = 0
             switch id {
             case 0: v = (sin(a)+0.5*sin(2*a)+0.24*sin(3*a))*exp(-9*t)
             case 2: v = (sin(a)+sin(a*1.009)+0.32*sin(3*a))*exp(-5*t)
+            case 8:
+                v = (sin(a)+0.55*sin(1.47*a)+0.3*sin(2.71*a))*exp(-3*t)
             case 7:
                 v = sin(a)*exp(-8*t)
                 if t > 0.12 { v += sin(1.5*a)*exp(-9*(t-0.12)) }

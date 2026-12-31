@@ -225,7 +225,12 @@ partial class Band {
  int guardTicks;
  void GuardTick(object sender, EventArgs args) {
   if (pomoState != PomoState.Off || pomoBanner != null) AdvancePomo(pomoClock.Elapsed.TotalSeconds);
-  if (!measuring && hwnd != IntPtr.Zero) CompanionGuard(pomoClock.Elapsed.TotalSeconds);
+  if (!measuring && hwnd != IntPtr.Zero) {
+   double now=pomoClock.Elapsed.TotalSeconds;
+   LivingTick(now);
+   UtilityTick(now);
+   CompanionGuard(now);
+  }
   if (++guardTicks == 8) {
    guardTicks = 0;
    if (!IsMenuOpen) SetDndHidden(dndAuto && FullscreenActive());
@@ -281,6 +286,7 @@ partial class Band {
     pomoEndAt = now + 300;
     pomoBanner = FocusDone;
     pomoBannerUntil = now + 5;
+    focusDone++; Progress636();
     CelebrateFocus();
    } else {
     pomoState = PomoState.Off;
@@ -415,7 +421,7 @@ partial class Band {
   dndAuto = false;
   Save();
   string[] saved = File.ReadAllLines(prefs);
-  if (saved.Length != 16 || saved[9] != "1" || saved[10] != "0") throw new Exception("Feature settings");
+  if (saved.Length != 17 || saved[9] != "1" || saved[10] != "0") throw new Exception("Feature settings");
   for (int n = 7; n <= 11; n++) {
    var lines = new string[n];
    Array.Copy(saved, lines, n);

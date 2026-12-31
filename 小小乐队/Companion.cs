@@ -50,6 +50,7 @@ partial class Band {
   var label = Label(text, 14, fgHex);
   label.TextWrapping = TextWrapping.Wrap;
   label.TextAlignment = TextAlignment.Center;
+  bubbleRole=-1;
   companionBubble.Child = label;
   companionBubble.Background = Ink(bgHex);
   companionBubble.BorderBrush = Ink(borderHex);
@@ -79,7 +80,7 @@ partial class Band {
    Canvas.SetTop(pomoBadge, y);
    limit = y - 4;
   }
-  Canvas.SetLeft(companionBubble, ClampRange((Width - size.Width) / 2, left, right - size.Width));
+  Canvas.SetLeft(companionBubble, ClampRange(BubbleCenter() - size.Width / 2, left, right - size.Width));
   Canvas.SetTop(companionBubble, ClampRange(limit - size.Height, top, bottom - size.Height));
  }
  void CompanionGuard(double now) {
@@ -88,7 +89,7 @@ partial class Band {
     nextTimeCheck = now + 30;
     DateTime local = DateTime.Now;
     RefreshAccessory(local);
-    CheckTimeAwareness(local);
+    if (Available && now>=bubbleUntil) CheckTimeAwareness(local);
    }
    if (now >= nextStatusCheck) {
     nextStatusCheck = now + 15;
@@ -110,9 +111,9 @@ partial class Band {
  [Flags] enum WindowTime { None = 0, Morning = 1, Lunch = 2, Dinner = 4, Friday = 8, Night = 16 }
  static WindowTime TimeWindows(DateTime dt) {
   int m = dt.Hour * 60 + dt.Minute;
-  if (IsLateNight(dt)) return WindowTime.Night;
-  if (m >= 360 && m < 630) return WindowTime.Morning;
-  if (m >= 715 && m < 750) return WindowTime.Lunch;
+  if (IsLateNight(dt) || m>=1350) return WindowTime.Night;
+  if (m >= 390 && m < 600) return WindowTime.Morning;
+  if (m >= 690 && m < 810) return WindowTime.Lunch;
   WindowTime result = m >= 1080 && m < 1125 ? WindowTime.Dinner : WindowTime.None;
   if (dt.DayOfWeek == DayOfWeek.Friday && m >= 1050 && m < 1140) result |= WindowTime.Friday;
   return result;
@@ -129,29 +130,12 @@ partial class Band {
   if (companionBubble.IsHitTestVisible) return;
   string date = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
   int bRole = BirthdayRoleOn(now);
-  WindowTime w = TimeWindows(now);
+
   if (bRole >= 0 && lastBirthdayDate != date) {
    lastBirthdayDate = date;
    CelebrateDay(true);
    ShowBubble("🎂 今天是" + names[bRole] + "的生日（" + string.Format("{0:00}.{1:00}", now.Month, now.Day) + "）！生日快乐呀 🎉", 7.0, "#FFF6E6", "#F3C88B", "#8F4F14");
-  } else if (w == WindowTime.Morning && lastGreetDate != date) {
-   lastGreetDate = date;
-   Gesture(GestureKind.Stretch);
-   ShowBubble("早安呀～ 伸个懒腰，今天也要加油！");
-  } else if (w == WindowTime.Lunch && lastLunchDate != date) {
-   lastLunchDate = date;
-   ShowBubble("🍚 午饭时间到啦，记得好好吃饭休息～");
-  } else if ((w & WindowTime.Dinner) != 0 && lastDinnerDate != date) {
-   lastDinnerDate = date;
-   ShowBubble("🍜 晚饭时间到啦，辛苦啦，去吃点好吃的吧～");
-  } else if ((w & WindowTime.Friday) != 0 && lastFridayDate != date) {
-   lastFridayDate = date;
-   CelebrateDay(false);
-   ShowBubble("周五啦！下班快乐 🎉");
-  } else if (w == WindowTime.Night && lastNightDate != date) {
-   lastNightDate = date;
-   ShowBubble("🌙 夜深啦，早点休息呀～ 晚安");
-  }
+  } else GreetRoutine(now,date);
  }
 
  enum GestureKind { Jump, Stretch, Hop, Nod, Tilt }
@@ -163,6 +147,7 @@ partial class Band {
   gestureUntil = lastActiveTime + .72;
  }
  void CompanionPose(Seat seat, double t, ref double rotation, ref double shift, ref double lift) {
+  LivingPose(seat,t,ref rotation,ref lift);
   if (Expression(seat,t) == Emote.Shy) { rotation += 6; lift += side * .025; }
   if (seat == dizzySeat && t < dizzyUntil) {
    rotation += 9.5 * Math.Sin(t * 14);
@@ -232,6 +217,7 @@ partial class Band {
    target = teaseSeat;
   Vector offset = mouse - HeadAt(target);
   double dist = offset.Length / side;
+  Proximity(target,offset,speed,enabled,t,dt);
   double gain = dist < .72 ? 1 + 1.2 * ClampRange((speed - .8) / 3, 0, 1) : 1;
   teaseBoost += (gain - teaseBoost) * (1 - Math.Exp(-dt * (gain > teaseBoost ? 13 : 4)));
   if (target != teaseSeat || !enabled || dist < .12 || dist > .85 || t < dizzyCooldownUntil) {
@@ -367,8 +353,8 @@ partial class Band {
   for (int i = 0; i < 1440; i++) {
    DateTime sample = friday.AddMinutes(i);
    int hm = sample.Hour * 100 + sample.Minute;
-   WindowTime expected = hm < 500 ? WindowTime.Night : hm >= 600 && hm < 1030 ? WindowTime.Morning :
-    hm >= 1155 && hm < 1230 ? WindowTime.Lunch : hm >= 1800 && hm < 1845 ? WindowTime.Dinner : WindowTime.None;
+   WindowTime expected = hm < 500 || hm >= 2230 ? WindowTime.Night : hm >= 630 && hm < 1000 ? WindowTime.Morning :
+    hm >= 1130 && hm < 1330 ? WindowTime.Lunch : hm >= 1800 && hm < 1845 ? WindowTime.Dinner : WindowTime.None;
    if (TimeWindows(sample.AddDays(1)) != expected) throw new Exception("Saturday " + hm);
    if (hm >= 1730 && hm < 1900) expected |= WindowTime.Friday;
    if (TimeWindows(sample) != expected) throw new Exception("Friday " + hm);
@@ -433,19 +419,48 @@ partial class Band {
 
 
 partial class Band {
- enum AccessoryMode { Auto, None, Xmas, Cny, Party }
+ enum AccessoryMode { Auto, None, Xmas, Cny, Party, BirthdayStar = 5 }
  AccessoryMode accessoryMode, currentAccessory = AccessoryMode.None;
+ static int BirthdayWindowRoleOn(DateTime dt) {
+  int role = BirthdayRoleOn(dt);
+  if (role < 0 && dt.Date > DateTime.MinValue) role = BirthdayRoleOn(dt.AddDays(-1));
+  if (role < 0 && dt.Date < DateTime.MaxValue.Date) role = BirthdayRoleOn(dt.AddDays(1));
+  return role;
+ }
+ static bool IsChristmasWindow(DateTime dt) {
+  return dt.Month == 12 && dt.Day >= 24 && dt.Day <= 26;
+ }
+ static bool IsNewYearWindow(DateTime dt) {
+  return (dt.Month == 12 && dt.Day == 31) || (dt.Month == 1 && dt.Day <= 2);
+ }
+ static readonly ChineseLunisolarCalendar lunarCal = new ChineseLunisolarCalendar();
+ static bool IsLunarNewYearWindow(DateTime dt) {
+  if (dt < lunarCal.MinSupportedDateTime || dt > lunarCal.MaxSupportedDateTime) return false;
+  for (int ly=dt.Year; ly<=dt.Year+1; ly++) {
+   try {
+    DateTime cny = lunarCal.ToDateTime(ly,1,1,0,0,0,0).Date;
+    if (Math.Abs((dt.Date-cny).TotalDays) <= 1) return true;
+   } catch (ArgumentOutOfRangeException) { continue; }
+  }
+  return false;
+ }
  static AccessoryMode ResolveAccessory(AccessoryMode mode, DateTime now) {
   if (mode != AccessoryMode.Auto) return mode;
-  if (BirthdayRoleOn(now)>=0) return AccessoryMode.Party;
-  if (now.Month==12 && now.Day>=20 && now.Day<=28) return AccessoryMode.Xmas;
-  if ((now.Month==1 && (now.Day==1 || now.Day>=20)) || (now.Month==2 && now.Day<=20)) return AccessoryMode.Cny;
+  if (BirthdayWindowRoleOn(now) >= 0) return AccessoryMode.Party;
+  if (IsChristmasWindow(now)) return AccessoryMode.Xmas;
+  if (IsNewYearWindow(now) || IsLunarNewYearWindow(now)) return AccessoryMode.Cny;
   return AccessoryMode.None;
+ }
+ int currentBirthdayRole = -1;
+ AccessoryMode AccessoryForRole(int r) {
+  if (currentAccessory == AccessoryMode.Party && currentBirthdayRole == r) return AccessoryMode.BirthdayStar;
+  return currentAccessory;
  }
  void RefreshAccessory(DateTime now) {
   AccessoryMode next=ResolveAccessory(accessoryMode,now);
-  if (next==currentAccessory) return;
-  currentAccessory=next;
+  int nextBirthRole = BirthdayRoleOn(now);
+  if (next==currentAccessory && nextBirthRole==currentBirthdayRole) return;
+  SetAccessory(next,nextBirthRole);
   pId=-1;
   if (ensembleCount>1) RenderEnsemble(clock.Elapsed.TotalSeconds,0,double.NaN,double.NaN);
   else if (!wide) Perform(clock.Elapsed.TotalSeconds,0);
@@ -467,6 +482,7 @@ partial class Band {
   return t<emoteUntil ? activeEmote : Emote.None;
  }
  void RecordPat(Seat s,double t) {
+  patsTotal++; Progress636();
   Queue<double> history=pats[s==null ? id : s.id];
   while (history.Count>0 && t-history.Peek()>8) history.Dequeue();
   history.Enqueue(t);
@@ -496,7 +512,7 @@ partial class Band {
    if (values.Length==6) for (int i=0;i<6;i++)
     if (int.TryParse(values[i],out v) && v>=0) affection[i]=v;
   }
-  accessoryMode=lines.Length>12 && int.TryParse(lines[12],out v) && v>=0 && v<=4 ? (AccessoryMode)v : AccessoryMode.Auto;
+  accessoryMode=lines.Length>12 && int.TryParse(lines[12],out v) && v>=0 && v<=5 ? (AccessoryMode)v : AccessoryMode.Auto;
   sedentaryEnabled=lines.Length<=14 || lines[14]!="0";
   nowPlayingEnabled=lines.Length<=15 || lines[15]!="0";
   walkEnabled=lines.Length<=13 || lines[13]!="0";
@@ -517,6 +533,7 @@ partial class Band {
   if (frozen) Pause();
   Wake();
   FoodNotice("");
+  CancelScene(); feedsTotal++; Progress636();
   snackActive=success=true;
   snackIcon.Text=treats[index].Split(' ')[0];
   foodSeat=ensembleCount>1 ? SeatAtX(Width/2) : null;
@@ -532,7 +549,7 @@ partial class Band {
   if (IsPeek) return cx;
   int r=foodSeat==null ? id : foodSeat.id;
   bool sit=dockMode==DockMode.Taskbar;
-  bool alt=sit && UseAltSit(r,WantRight(foodSeat==null ? 0 : seats.IndexOf(foodSeat),ensembleCount));
+  bool alt=sit && UseAltSit(r,WantRight(r,foodSeat==null ? 0 : seats.IndexOf(foodSeat),ensembleCount));
   EyeOverlay[] eyes=!sit ? seatEyeOverlays[r] : alt ? sitAltEyeOverlays[r] : sitEyeOverlays[r];
   double ratio=eyes.Length==0 ? (alt ? .56 : .44) : (eyes[0].Cx+eyes[1].Cx)/2/(sit ? 1024 : 1254);
   return cx+(ratio-.5)*(sit ? DockWidth(DockMode.Taskbar) : side);
@@ -551,14 +568,14 @@ partial class Band {
   var strip=TrayRow(0);
   strip.Width=274;
   strip.Margin=new Thickness(0,6,0,5);
-  string[] labels={"自动","无","圣诞","围巾","派对"};
+  string[] labels={"自动","无","圣诞","围巾","派对","寿星"};
   foreach (AccessoryMode option in Enum.GetValues(typeof(AccessoryMode))) {
    AccessoryMode choice=option;
    bool selected=accessoryMode==choice;
-   var chip=TrayButton(labels[(int)choice],54.8,27,delegate {
+   var chip=TrayButton(labels[(int)choice],274.0/6.0,27,delegate {
     accessoryMode=choice; RefreshAccessory(DateTime.Now); Save(); RefreshTrayMenu();
    },selected ? "#7951AF" : "#F3EDF9",selected ? "#FFFFFF" : "#524363",selected ? "#69429F" : "#E9DDF8");
-   chip.ToolTip=new[]{"自动换装","不戴配饰","圣诞帽","新年围巾","生日帽"}[(int)choice];
+   chip.ToolTip=new[]{"自动换装","不戴配饰","圣诞帽","新年围巾","生日帽","寿星皇冠（预览）"}[(int)choice];
    strip.Children.Add(chip);
   }
   stack.Children.Add(strip);
@@ -579,7 +596,7 @@ partial class Band {
  double nextWalk, walkFrom, walkTo, walkStart, walkDuration;
  readonly DrawingGroup walkDrawing=new DrawingGroup();
  bool CanWalk(double t) {
-  return walkEnabled && ensembleCount==1 && dockMode==DockMode.Taskbar && !Sleeping && !forceSleep &&
+  return curtain==null && sceneA<0 && offer<0 && walkEnabled && ensembleCount==1 && dockMode==DockMode.Taskbar && !Sleeping && !forceSleep &&
    !frozen && !dndHidden && !dragging && !armed && !IsMenuOpen && !relaying && !wide && !fileHover &&
    !eatActive && !measuring && t-lastInteract>8;
  }
@@ -636,7 +653,7 @@ partial class Band {
     g.PushOpacity(1-blend);
     g.PushTransform(new TranslateTransform(0,-side*.068*Smooth5(ClampRange(edge/.09,0,1))));
     g.PushTransform(new ScaleTransform(w/N,w/N));
-    RenderRoleFrame(g,id,true,1,0,0,0,0,0,UseAltSit(id,WantRight(0,1)));
+    RenderRoleFrame(g,id,true,1,0,0,0,0,0,UseAltSit(id,WantRight(id,0,1)));
     g.Pop(); g.Pop(); g.Pop();
    }
    g.PushOpacity(blend);
@@ -652,19 +669,91 @@ partial class Band {
   return true;
  }
 
+ static void CheckHolidayWindow(DateTime center, AccessoryMode mode) {
+  for (int offset=-2; offset<=2; offset++) {
+   DateTime day = center.AddDays(offset);
+   if (ResolveAccessory(AccessoryMode.Auto,day) != (Math.Abs(offset)<=1 ? mode : AccessoryMode.None))
+    throw new Exception("Holiday boundary " + day);
+   if (mode == AccessoryMode.Party && BirthdayRoleOn(day) != (offset==0 ? BirthdayRoleOn(center) : -1))
+    throw new Exception("Birthday greeting " + day);
+  }
+ }
+ void CheckStartupAccessories() {
+  for(int i=0;i<seasonal.Length;i++)
+   if(seasonal[i]!=null && !Array.Exists(new[]{0,1,2,3,4,5},r=>(int)AccessoryForRole(r)==i))
+    throw new Exception("Inactive seasonal art loaded at startup");
+ }
+ void CheckSleepAccessory(int role,ImageSource expected) {
+  var drawing=new DrawingGroup();
+  using(var g=drawing.Open()) DrawAccessory(g,role,false,true,true);
+  Drawing item=drawing;
+  while(item is DrawingGroup) item=((DrawingGroup)item).Children[0];
+  if(((ImageDrawing)item).ImageSource!=expected) throw new Exception("Sleep accessory " + role);
+ }
  void CheckCompanionB() {
-  if (accXmas==null || accParty==null || accCny==null || accXmas.PixelWidth!=256 || accParty.PixelWidth!=256 || accCny.PixelWidth!=256)
+  var savedAccessory=currentAccessory;
+  int savedCount=ensembleCount;
+  int savedRole=currentBirthdayRole;
+  var savedMode=accessoryMode;
+  try {
+   accessoryMode=AccessoryMode.Auto;
+   for(int day=24;day<=26;day++) {
+    RefreshAccessory(new DateTime(2026,7,day));
+    if(currentAccessory!=AccessoryMode.Party || currentBirthdayRole!=(day==25 ? 0 : -1)) throw new Exception("Birthday rollover");
+    CheckSleepAccessory(0,day==25 ? accBStar : accParty);
+    CheckSleepAccessory(1,accParty);
+    SittingSprite(0,false);
+    SittingSprite(1,false);
+    if(seasonal[(int)AccessoryMode.Party]==null || (seasonal[(int)AccessoryMode.BirthdayStar]!=null)!=(day==25))
+     throw new Exception("Birthday cache rollover");
+    for(int r=0;r<6;r++)
+     if(AccessoryForRole(r)!=(day==25 && r==0 ? AccessoryMode.BirthdayStar : AccessoryMode.Party))
+      throw new Exception("Birthday role " + r);
+   }
+   accessoryMode=AccessoryMode.BirthdayStar;
+   RefreshAccessory(new DateTime(2026,8,15));
+   for(int r=0;r<6;r++) {
+    if(AccessoryForRole(r)!=AccessoryMode.BirthdayStar) throw new Exception("Birthday preview");
+    CheckSleepAccessory(r,accBStar);
+   }
+   ensembleCount=2;
+   var seen=new HashSet<ImageSource>();
+   foreach(var mode in new[]{AccessoryMode.None,AccessoryMode.Xmas,AccessoryMode.Cny,AccessoryMode.Party,AccessoryMode.BirthdayStar}) {
+    SetAccessory(mode,-1);
+    var set=EnsureAccessoryArt(mode);
+    if(mode!=AccessoryMode.None)
+     for(int i=0;i<6;i++)
+      if(set==null || set.full[i]==null || set.sit[i]==null || set.alt[i]==null) throw new Exception("Missing sprites " + mode + i);
+    using(var g=new DrawingVisual().RenderOpen()) RenderRoleFrame(g,3,true,1,0,0,1,1,0);
+    var sprite=set==null ? sitBar[3] : set.sit[3];
+    var layers=singerLayers[sprite];
+    if(layers[0]==null || layers[1]==null || !seen.Add(layers[0]) || !seen.Add(layers[1]))
+     throw new Exception("Shared singer layer cache");
+    SetAccessory(AccessoryMode.None,-1);
+    if(set!=null && (seasonal[(int)mode]!=null || singerLayers.ContainsKey(sprite)))
+     throw new Exception("Retained seasonal cache " + mode);
+   }
+  } finally {
+   ensembleCount=savedCount;
+   SetAccessory(savedAccessory,savedRole);
+   accessoryMode=savedMode;
+  }
+  if (accBStar==null || accBStar.PixelWidth!=384 || accXmas==null || accParty==null || accCny==null || accXmas.PixelWidth!=384 || accParty.PixelWidth!=256 || accCny.PixelWidth!=256)
    throw new Exception("Accessory resources");
-  if (ResolveAccessory(AccessoryMode.Auto,new DateTime(2026,7,25))!=AccessoryMode.Party ||
-      ResolveAccessory(AccessoryMode.Auto,new DateTime(2026,12,25))!=AccessoryMode.Xmas ||
-      ResolveAccessory(AccessoryMode.Auto,new DateTime(2026,1,25))!=AccessoryMode.Cny ||
+  CheckHolidayWindow(new DateTime(2026,12,25),AccessoryMode.Xmas);
+  CheckHolidayWindow(new DateTime(2027,1,1),AccessoryMode.Cny);
+  CheckHolidayWindow(new DateTime(2026,2,17),AccessoryMode.Cny);
+  CheckHolidayWindow(new DateTime(2027,2,6),AccessoryMode.Cny);
+  foreach (int md in birthdays) CheckHolidayWindow(new DateTime(2026,md/100,md%100),AccessoryMode.Party);
+  if (ResolveAccessory(AccessoryMode.Auto,new DateTime(2026,12,28))!=AccessoryMode.None ||
+      ResolveAccessory(AccessoryMode.Auto,new DateTime(2026,1,25))!=AccessoryMode.None ||
       ResolveAccessory(AccessoryMode.Auto,new DateTime(2026,8,15))!=AccessoryMode.None ||
       ResolveAccessory(AccessoryMode.Xmas,new DateTime(2026,4,24))!=AccessoryMode.Xmas)
    throw new Exception("Holiday dates");
   int[] xp={0,49,50,119,120,219,220,359,360};
   for (int i=0;i<xp.Length;i++) if (AffectionLevel(xp[i])!=i/2+1) throw new Exception("XP threshold");
   for(int i=0;i<6;i++) affection[i]=10*i;
-  accessoryMode=AccessoryMode.Cny; walkEnabled=false;
+  accessoryMode=AccessoryMode.BirthdayStar; walkEnabled=false;
   Save();
   string[] saved=System.IO.File.ReadAllLines(prefs);
   for (int n=7;n<=11;n++) {
@@ -672,7 +761,7 @@ partial class Band {
    if (!walkEnabled || accessoryMode!=AccessoryMode.Auto || Array.Exists(affection,v=>v!=0)) throw new Exception("Legacy companion prefs");
   }
   ReadCompanionPrefs(saved);
-  if (walkEnabled || accessoryMode!=AccessoryMode.Cny || string.Join(",",affection)!="0,10,20,30,40,50") throw new Exception("Companion prefs");
+  if (walkEnabled || saved[12]!="5" || accessoryMode!=AccessoryMode.BirthdayStar || string.Join(",",affection)!="0,10,20,30,40,50") throw new Exception("Companion prefs");
   sound=false;
   affection[id]=40;
   FeedSnack(0);
@@ -686,7 +775,23 @@ partial class Band {
   FeedSnack(2);
   for (int i=0;i<6;i++) if (affection[i]!=(SeatByRole(i)==null ? 0 : 6)) throw new Exception("Group feeding");
   foreach (Seat s in seats) if (Expression(s,eatStart+1)!=Emote.Happy) throw new Exception("Seat happiness");
-  HideFood(); SetEnsemble(1,false);
+  HideFood();
+  double seatX=seats[1].cx;
+  double seatCenterY=SeatY-DockWidth(DockMode.Taskbar)*1.25*(845.0/1280.0-0.5);
+  double hoverTime=clock.Elapsed.TotalSeconds;
+  RenderEnsemble(hoverTime,0,seatX,seatCenterY);
+  if (!cursorNear || twinkle.Visibility!=Visibility.Visible || twinkle.Opacity<=0)
+   throw new Exception("Ensemble hover setup");
+  twinkle.Visibility=Visibility.Visible; twinkle.Opacity=0.8;
+  draggingEnsemble=true;
+  try {
+   RenderEnsemble(hoverTime,0,seatX,seatCenterY);
+   if (twinkle.Opacity!=0 || twinkle.Visibility!=Visibility.Collapsed || cursorNear)
+    throw new Exception("Ensemble drag did not clear hover feedback immediately");
+  } finally {
+   draggingEnsemble=false;
+  }
+  SetEnsemble(1,false);
   TriggerEmote(Emote.Surprised,10,1);
   if (Expression(null,10.5)!=Emote.Surprised || Expression(null,11)!=Emote.None) throw new Exception("Emote expiry");
   pats[id].Clear();
@@ -722,38 +827,214 @@ partial class Band {
   CheckWalkStroke(Width/2+side*.1,SeatY-side*.99,t+1.5);
   if (walking || !LiveSit || art.Source!=frame || stroke!=t+1.5 || !headPat)
    throw new Exception("Hover pat during walk");
+  Touch(new Point(Width/2,SeatY-side),true);
+  patGlyph.Opacity=0.8; twinkle.Opacity=0.5; twinkle.Visibility=Visibility.Visible;
+  ClearPatFeedback(false);
+  if (patGlyph.Opacity!=0 || twinkle.Opacity!=0 || twinkle.Visibility!=Visibility.Collapsed)
+   throw new Exception("Lift did not clear pat feedback");
   CompanionPreview();
  }
  void CompanionPreview() {
   var sheet=new DrawingVisual();
   var original=currentAccessory;
+  int originalRole=currentBirthdayRole;
+  var accessories=new[]{AccessoryMode.Xmas,AccessoryMode.Cny,AccessoryMode.Party,AccessoryMode.BirthdayStar};
   using (var g=sheet.RenderOpen()) {
-   for(int row=0;row<2;row++) {
+   for(int row=0;row<5;row++) {
     double top=row*380;
     g.DrawRectangle(Ink(row==0 ? "#F9EEE7" : "#EEEAF9"),null,new Rect(0,top,1600,380));
     g.DrawRectangle(Ink("#302C43"),null,new Rect(0,top+239,1600,141));
     for(int i=0;i<6;i++) {
-     int role=row==0 ? i : new[]{0,3,4,5,0,2}[i];
-     currentAccessory=row==0 ? (AccessoryMode)(2+i/2) : i==4 ? AccessoryMode.Xmas : i==5 ? AccessoryMode.Cny : AccessoryMode.None;
+     int role=row!=1 ? i : new[]{0,3,4,5,0,2}[i];
+     SetAccessory(row==3 ? AccessoryMode.BirthdayStar : row>=2 ? AccessoryMode.Party : row==0 ? accessories[i/2] : i==4 ? AccessoryMode.Xmas : i==5 ? AccessoryMode.Cny : AccessoryMode.None,row==4 ? 0 : -1);
      Emote mood=row==1 && i<4 ? (Emote)(i+1) : Emote.None;
      double x=(i+.5)*1600/6;
      g.PushTransform(new TranslateTransform(x-122,top+239-244*845.0/1024));
      g.PushTransform(new ScaleTransform(244.0/N,244.0/N));
-     RenderRoleFrame(g,role,true,1,0,0,0,0,0,row==1 && i>=4,0,0,mood);
+     if(row>=2) RenderRoleFrame(g,role,true,.15,14,1,1,.92,0);
+     else RenderRoleFrame(g,role,true,1,0,0,0,0,0,row==1 && i>=4,0,0,mood);
      g.Pop(); g.Pop();
-     string title=row==0 ? names[i] : new[]{"开心","害羞","气鼓鼓","惊讶","反向 · 圣诞帽","反向 · 围巾"}[i];
+     string title=row==3 || (row==4 && i==0) ? "寿星皇冠" : row>=2 ? "派对帽 · 演奏" : row==0 ? names[i] : new[]{"开心","害羞","气鼓鼓","惊讶","反向 · 圣诞帽","反向 · 围巾"}[i];
      var text=new FormattedText(title,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,
       new Typeface(uiFont,FontStyles.Normal,FontWeights.SemiBold,FontStretches.Normal),16,Ink("#F6E8FA"),1.0);
      g.DrawText(text,new Point(x-text.Width/2,top+345));
     }
    }
   }
-  currentAccessory=original;
-  var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap(1600,760,96,96,System.Windows.Media.PixelFormats.Pbgra32);
+  SetAccessory(original,originalRole);
+  var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap(1600,1900,96,96,System.Windows.Media.PixelFormats.Pbgra32);
   bmp.Render(sheet);
   var enc=new System.Windows.Media.Imaging.PngBitmapEncoder();
   enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
   using(var f=System.IO.File.Create("companion_check.png")) enc.Save(f);
+  CheckFreeAccessories(accessories);
  }
 
+ void CheckFreeAccessories(AccessoryMode[] modes) {
+  const int cell=240, rowHeight=300;
+  var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap(6*cell,modes.Length*rowHeight,96,96,PixelFormats.Pbgra32);
+  var saved = currentAccessory;
+  int savedBirthday=currentBirthdayRole;
+  try {
+   for (int row=0; row<modes.Length; row++) {
+    SetAccessory(modes[row],-1);
+    for (int r=0; r<6; r++) {
+     if (currentAccessory == AccessoryMode.Xmas || currentAccessory == AccessoryMode.Party || currentAccessory == AccessoryMode.BirthdayStar) {
+      var active = new DrawingVisual();
+      using (var g=active.RenderOpen()) RenderRoleFrame(g,r,false,.15,14,1,1,.92,0);
+      if (active.ContentBounds.Top > -145*N/1254.0)
+       throw new Exception("Clipped active hat " + currentAccessory + r);
+     }
+     using (var g=live.Open()) {
+      if(currentAccessory!=AccessoryMode.Xmas) RenderRoleFrame(g,r,false,.15,14,1,1,.92,0);
+      else RenderRoleFrame(g,r,false,1,0,0,0,0,0);
+     }
+     // Use the live PetImage path with the same quarter-side headroom as free mode.
+     var canvas = new Canvas { Background=Ink(row==1 ? "#EEEAF9" : "#F9EEE7") };
+     var pet = new PetImage(this) { Source=frame, Width=cell, Height=cell };
+     Canvas.SetTop(pet,cell*.25);
+     canvas.Children.Add(pet);
+     canvas.Measure(new Size(cell,rowHeight));
+     canvas.Arrange(new Rect(0,0,cell,rowHeight));
+     canvas.UpdateLayout();
+     var tile = new System.Windows.Media.Imaging.RenderTargetBitmap(cell,rowHeight,96,96,PixelFormats.Pbgra32);
+     tile.Render(canvas);
+     if (currentAccessory == AccessoryMode.Party) {
+      // The pom must paint above the square body, with clear space above it.
+      var pixels = new int[cell*rowHeight];
+      tile.CopyPixels(pixels,cell*4,0);
+      int first = Array.FindIndex(pixels,pixel => pixel!=pixels[0]);
+      if (first < 30*cell || first >= 54*cell)
+       throw new Exception("Party tip outside expected headroom " + r);
+     }
+     var visual = new DrawingVisual();
+     using (var g=visual.RenderOpen()) g.DrawImage(tile,new Rect(r*cell,row*rowHeight,cell,rowHeight));
+     bmp.Render(visual);
+    }
+   }
+  } finally {
+   SetAccessory(saved,savedBirthday);
+   pId = -1;
+  }
+  var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+  enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+  using (var f=System.IO.File.Create("free_acc_wpf_check.png")) enc.Save(f);
+ }
+
+}
+partial class Band {
+ void CheckLiving() {
+  Verify636();
+ }
+}
+partial class Band {
+ static void Require636(bool ok,string test) { if(!ok) throw new Exception("v6.36 "+test); }
+ void Verify636() {
+  WeatherMode mode; int degrees; string desc;
+  string[] skies={"Light rain","Snow","Cloudy","Sunny","Fair"};
+  int[] temps={32,-2,6,33,21};
+  WeatherMode[] modes={WeatherMode.Rain,WeatherMode.Rain,WeatherMode.Cold,WeatherMode.Hot,WeatherMode.Off};
+  for(int i=0;i<skies.Length;i++) {
+   string json="{\"current_condition\":[{\"temp_C\":\""+temps[i]+"\",\"weatherDesc\":[{\"value\":\""+skies[i]+"\"}]}]}";
+   Require636(ParseWttrJson(json,out mode,out degrees,out desc) && mode==modes[i] && degrees==temps[i] && desc==skies[i],"weather "+i);
+  }
+  Require636(!ParseWttrJson("{oops",out mode,out degrees,out desc) && mode==WeatherMode.Off && !autoWeatherEnabled,"privacy");
+  string huge="{\"current_condition\":[{\"temp_C\":20,\"weatherDesc\":[{\"value\":\"Rain"+new string('x',40001)+"\"}]}]}";
+  Require636(ParseWttrJson(huge,out mode,out degrees,out desc) && desc=="Rain"+new string('x',60),"weather cap");
+  string weatherSummary=mode+"\r\n\t"+desc;
+  Require636(ReadWeather(new System.IO.MemoryStream(new byte[WeatherByteLimit+1]))==null,"weather response cap");
+  utilityDialog=new Window();
+  Require636(!IsMenuOpen,"hidden utility dialog");
+  utilityDialog.Close(); utilityDialog=null;
+  DateTime monday=new DateTime(2026,1,5);
+  Require636(Phase(monday.AddMinutes(390))==Routine.Morning && Phase(monday.AddHours(10))==Routine.None &&
+   Phase(monday.AddMinutes(690))==Routine.Noon && Phase(monday.AddHours(15))==Routine.AfternoonTea &&
+   Phase(monday.AddMinutes(1350))==Routine.Night && Phase(monday.AddHours(4))==Routine.Night &&
+   Phase(monday.AddDays(5).AddHours(14))==Routine.Weekend,"routine");
+  for(int i=0;i<7;i++) {
+   DateTime end=monday.AddDays(i).AddHours(18);
+   Require636(!DueOffWork(end.AddMinutes(-1)) && DueOffWork(end)==(i<5),"weekday");
+   lastOffWorkDate=DayKey(end);
+   Require636(!DueOffWork(end),"duplicate curtain");
+  }
+  HideBubble(); alerts.Clear(); sound=false;
+  SetEnsemble(6,false);
+  for(int i=0;i<6;i++) {
+   for(int j=i+1;j<6;j++) {
+    TriggerBanterForTest(i,j);
+    Require636(bubbleRole==i && lookBias[i]*lookBias[j]<0,"banter "+i+j);
+    AdvanceScene(sceneStart+2.31);
+    Require636(replied && bubbleRole==j,"reply");
+    Hit(true);
+    Require636(sceneA==-1 && lookBias[i]==0 && companionBubble.Visibility!=Visibility.Visible,"interrupt");
+   }
+   TriggerMishapForTest(i);
+   Require636(sceneA==i && !replied && bubbleRole==i,"mishap");
+   AdvanceScene(sceneStart+2.1);
+   Require636(mishaps==i+1 && Member(i).activeEmote==Emote.Happy,"recovery");
+   AdvanceScene(sceneStart+4);
+  }
+  Seat first=seats[0];
+  int r=first.id,before=affection[r],pats=patsTotal;
+  Vector offset=new Vector(.13*side,-.1*side);
+  double t=clock.Elapsed.TotalSeconds;
+  Proximity(first,offset,.1,true,t,.04);
+  Proximity(first,offset,.1,true,t+2.39,.04);
+  Require636(offer<0 && proximityTilt>0 && proximityTilt<=3,"gentle hover");
+  Proximity(first,offset,.1,true,t+2.41,.04);
+  Require636(offer==r && ConsumeFive(HeadAt(first)) && !ConsumeFive(HeadAt(first)) &&
+   affection[r]==before+2 && patsTotal==pats && highFives==1,"five");
+  HideBubble();
+  StartCountdown(3,"泡面",10);
+  Require636(CountdownCaption(12)=="⏱ 02:58 泡面","caption");
+  ToggleCountdown(12); AdvanceCountdown(300);
+  Require636(Remaining636(300)==178 && paused,"pause");
+  ToggleCountdown(300);
+  Require636(CountdownCaption(478).Contains("00:00"),"resume");
+  sound=true; AdvanceCountdown(478); sound=false;
+  Require636(deadline==0 && countdowns==1 && clips[7,0]!=null && companionBubble.IsHitTestVisible &&
+   ((TextBlock)companionBubble.Child).Text=="🔔 倒计时结束啦：泡面","gong");
+  DismissAlert();
+  SetNote(new string('乐',90),false); FoldNote();
+  Require636(stickyText.Length==80 && stickyFolded,"fold");
+  FoldNote(); Require636(!stickyFolded && CleanNote("1\n2\n3\n4")=="1\n2\n3","expand");
+  SetNote("",false); Require636(stickyText=="","clear");
+  SetNote("谱子=一页\n记得带伞",true);
+  RenderLiving(); RenderCurtainToPng("curtain_check.png");
+  RenderAchievementsToPng("achievements_check.png");
+  unlocked.Clear(); awards.Clear(); daysSeen.Clear();
+  highFives=patsTotal=feedsTotal=trashTotal=countdowns=mishaps=curtainCalls=focusDone=0;
+  nightSeen=ensemble6Seen=false;
+  Progress636(); Require636(unlocked.Count==0,"locked");
+  for(int i=0;i<12;i++) {
+   switch(i) {
+    case 0: highFives=1; break;
+    case 1: highFives=10; break;
+    case 2: patsTotal=20; break;
+    case 3: feedsTotal=15; break;
+    case 4: trashTotal=10; break;
+    case 5: focusDone=3; break;
+    case 6: countdowns=3; break;
+    case 7: ensemble6Seen=true; break;
+    case 8: mishaps=5; break;
+    case 9: curtainCalls=1; break;
+    case 10: nightSeen=true; break;
+    case 11: for(int j=0;j<7;j++) AddDay(DayKey(monday.AddDays(j))); break;
+   }
+   Progress636();
+   Require636(unlocked.Count==i+1 && awards.Count==i+1 && unlocked.ContainsKey(badgeIds[i]),"unlock "+i);
+  }
+  for(int j=0;j<35;j++) AddDay(DayKey(monday.AddDays(j)));
+  manualWeather=WeatherMode.Hot; offWorkHour=17; offWorkMinute=35;
+  Save(); string original=System.IO.File.ReadAllText(prefs);
+  lastWeatherSummary=weatherSummary;
+  Save636();
+  lastWeatherSummary="";
+  stickyText=""; highFives=0; daysSeen.Clear(); unlocked.Clear(); manualWeather=WeatherMode.Off; offWorkMinute=0;
+  Load636();
+  Require636(lastWeatherSummary=="Rain   Rain"+new string('x',53),"weather prefs");
+  Require636(unlocked.Count==12 && daysSeen.Count==30 && daysSeen[0]==DayKey(monday.AddDays(5)) &&
+   highFives==10 && manualWeather==WeatherMode.Hot && offWorkMinute==35 && stickyFolded && stickyText=="谱子=一页\n记得带伞" &&
+   System.IO.File.ReadAllLines(prefs).Length==17 && original==System.IO.File.ReadAllText(prefs),"prefs");
+ }
 }

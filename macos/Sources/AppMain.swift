@@ -37,12 +37,17 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
         expect(decoded.facingMode == .smart && decoded.dndAuto && !decoded.musicReact,"legacy v634 defaults")
         expect(decoded.accessoryMode == .auto && decoded.affection == [0,0,0,0,0,0],"legacy v635 accessory/affection")
         expect(decoded.walkEnabled && decoded.sedentaryEnabled && decoded.nowPlayingEnabled,"legacy v635 toggles")
+        try checkLiving(decoded)
         decoded.accessoryMode = .cny
         decoded.affection[4] = 50
         decoded.walkEnabled = false
         decoded.sedentaryEnabled = false
         decoded.nowPlayingEnabled = false
+        expect(decoded.memberFacing == Array(repeating:.smart,count:6),"legacy member facing")
+        let short = try JSONDecoder().decode(BandSettings.self,from:Data(#"{"memberFacing":[2]}"#.utf8))
+        expect(short.memberFacing == decoded.memberFacing,"invalid member count")
         decoded.facingMode = .left
+        decoded.memberFacing[2] = .right
         decoded.musicReact = true
         decoded.dndAuto = false
         let saved = try JSONDecoder().decode(BandSettings.self,from:JSONEncoder().encode(decoded))
@@ -51,6 +56,18 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
         stage("companion")
         checkCompanion()
         expect(saved.facingMode == .left && saved.musicReact && !saved.dndAuto,"saved v634 fields")
+        expect(saved.memberFacing == decoded.memberFacing,"saved member facing")
+        expect(saved.effectiveFacing(for:2) == .right && saved.effectiveFacing(for:1) == .left,"override global")
+        var mixed = saved
+        mixed.facingMode = .smart
+        mixed.memberFacing[0] = .left
+        mixed.memberFacing[5] = .right
+        for i in 0..<6 {
+            let right = mixed.effectiveFacing(for:i).facesRight(seat:i,count:6,midX:0,screenMidX:0)
+            expect(right == [false,true,true,false,false,true][i],"mixed facing")
+        }
+        mixed.setGlobalFacing(.right)
+        expect(mixed.facingMode == .right && mixed.memberFacing.allSatisfy { $0 == .smart },"global reset")
         expect(FacingMode.allCases.map(\.rawValue) == [0,1,2],"facing rawValues")
         for mode in FacingMode.allCases {
             for x in [CGFloat(99),100,101] {
@@ -93,7 +110,7 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
         expect(!isFullscreenWindowRect(screen.insetBy(dx:30,dy:0),screenFrame:screen,visibleFrame:visible),"fs inset false")
 
         stage("assets")
-        expect(AssetLibrary.shared.verifyAllLoaded(),"verifyAllLoaded 297")
+        expect(AssetLibrary.shared.verifyAllLoaded(),"verifyAllLoaded 375")
         let suite = "LittleBand.test."+UUID().uuidString
         let db = UserDefaults(suiteName:suite)!
         defer { db.removePersistentDomain(forName:suite) }
@@ -137,6 +154,45 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
                                  space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
         stageCtx.translateBy(x:0,y:194); stageCtx.scaleBy(x:1,y:-1)
         let seat = CGRect(x:170,y:90,width:100,height:100)
+        expect(AssetLibrary.shared["acc_bstar"].width == 512,"sleep crown asset")
+        func propPixels(_ id:Int,_ row:Int,_ weather:WeatherMode,_ phase:DailyRoutinePhase,
+                        _ hat:AccessoryMode = .none) -> Data {
+            stageCtx.clear(CGRect(x:0,y:0,width:440,height:194))
+            if row == 3 {
+                stageCtx.drawSleep(id,seat,hat,weather:weather,phase:phase)
+            } else {
+                stageCtx.renderRoleFrame(id,sit:row != 2,rect:seat,elapsed:2,angle:0,blink:0,
+                                         useAlt:row == 1,accessory:hat,weather:weather,phase:phase)
+            }
+            return Data(bytes:stageCtx.data!,count:stageCtx.bytesPerRow * stageCtx.height)
+        }
+        for id in 0..<6 {
+            for row in 0..<4 {
+                let plain = propPixels(id,row,.off,.none)
+                for weather in [WeatherMode.rain,.cold,.hot] {
+                    expect(propPixels(id,row,weather,.none) != plain,"weather prop")
+                }
+                for phase in [DailyRoutinePhase.morning,.night] {
+                    expect(propPixels(id,row,.off,phase) != plain,"routine prop")
+                }
+                for hat in [AccessoryMode.party,.birthdayStar,.xmas,.cny] {
+                    let bare = propPixels(id,row,.off,.none,hat)
+                    let cold = propPixels(id,row,.cold,.none,hat)
+                    expect((bare != cold) == (hat == .cny),"earmuff priority")
+                }
+            }
+        }
+        func sleepPixels(_ id:Int,_ mode:AccessoryMode,_ birthday:Int) -> Data {
+            stageCtx.clear(CGRect(x:0,y:0,width:440,height:194))
+            let effective = effectiveAccessory(for:id,resolved:mode,birthdayRole:birthday)
+            stageCtx.drawSleep(id,seat,effective)
+            return Data(bytes:stageCtx.data!,count:stageCtx.bytesPerRow * stageCtx.height)
+        }
+        for id in 0..<6 {
+            let auto = sleepPixels(id,.party,id)
+            expect(auto == sleepPixels(id,.birthdayStar,-1),"manual sleep crown")
+            expect(auto != sleepPixels(id,.party,-1),"birthday sleep crown differs from party")
+        }
         for i in 0..<6 {
             for direction in [CGFloat(-1),1] {
                 let walk = Stroll(start:0,origin:0,distance:direction*200)
@@ -147,6 +203,10 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
                                          direction:direction,useAlt:true,legSwing:direction)
             }
             stageCtx.renderRoleFrame(i,sit:false,rect:seat,elapsed:0.15,angle:14.5,blink:1)
+            for (sit,alt) in [(true,false),(true,true),(false,false)] {
+                stageCtx.renderRoleFrame(i,sit:sit,rect:seat,elapsed:0.15,angle:14.5,blink:0,
+                                         useAlt:alt,accessory:.cny)
+            }
             for frame in 0...150 {
                 stageCtx.clear(CGRect(x:0,y:0,width:440,height:194))
                 stageCtx.renderRelayFrame(i,(i+1)%6,CGFloat(frame)/30,seat)
@@ -187,20 +247,111 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
         stage("done")
     }
 
+    private static func checkLiving(_ legacy:BandSettings) throws {
+        stage("living and utilities 6.36.0")
+        var s = legacy
+        expect(!s.autoWeatherEnabled && s.manualWeather == .off && s.stickyText.isEmpty,"private defaults")
+        expect(s.highFives == 0 && s.daysSeen.isEmpty && s.unlocked.isEmpty,"legacy progress")
+        let samples:[(String,String,WeatherMode)] = [
+            ("32","Light rain",.rain),("-2","Snow",.rain),("10","Clear",.cold),
+            ("29","Sunny",.hot),("18","Cloudy",.off)
+        ]
+        for (temp,desc,mode) in samples {
+            let json = #"{"current_condition":[{"temp_C":"\#(temp)","weatherDesc":[{"value":"\#(desc)"}]}]}"#
+            let f = parseWttrJSON(Data(json.utf8))
+            expect(f?.mode == mode && f?.temperature == Int(temp) && f?.description == desc,"forecast "+desc)
+        }
+        let longSky = "Rain"+String(repeating:"x",count:40001)
+        let longJSON = #"{"current_condition":[{"temp_C":20,"weatherDesc":[{"value":"\#(longSky)"}]}]}"#
+        let bounded = parseWttrJSON(Data(longJSON.utf8))
+        expect(bounded?.description.count == 64 && bounded?.summary.count == 64,"forecast limits")
+        expect(parseWttrJSON(Data("{}".utf8)) == nil && parseWttrJSON(Data("oops".utf8)) == nil,"bad forecast")
+        expect(banter.count == 15 && mishapLines.count == 6,"scene counts")
+        for a in 0..<6 {
+            expect(!mishapLines[a].0.isEmpty && !mishapLines[a].1.isEmpty,"mishap and recovery")
+            for b in (a+1)..<6 {
+                let pair = banter[a*10+b]
+                expect(pair?.0.isEmpty == false && pair?.1.isEmpty == false,"banter \(a) \(b)")
+            }
+        }
+        func date(_ minute:Int,_ day:Int = 5) -> Date {
+            localCalendar.date(from:DateComponents(year:2026,month:1,day:day,hour:minute/60,minute:minute%60))!
+        }
+        let phases:[(Int,DailyRoutinePhase)] = [
+            (0,.night),(299,.night),(300,.none),(389,.none),(390,.morning),(599,.morning),
+            (600,.none),(690,.noon),(809,.noon),(810,.none),(900,.afternoonTea),
+            (989,.afternoonTea),(990,.none),(1349,.none),(1350,.night)
+        ]
+        for (m,p) in phases { expect(routinePhase(date(m)) == p,"routine \(m)") }
+        expect(routinePhase(date(600,4)) == .weekend,"Sunday")
+        expect(s.dueOffWork(date(1080)) && !s.dueOffWork(date(1080,3)) && !s.dueOffWork(date(1079)),"weekday")
+        s.lastOffWorkDate = dayKey(date(1080))
+        expect(!s.dueOffWork(date(1080)),"once per day")
+        s.offWorkHour = 17; s.offWorkMinute = 20
+        expect(s.dueOffWork(date(1040,6)),"custom curtain time")
+        s.offWorkAutoEnabled = false
+        expect(!s.dueOffWork(date(1040,6)),"manual only")
+        var offer = HighFiveOffer()
+        expect(!offer.sample(3,at:0,quiet:true) && !offer.sample(3,at:2.39,quiet:true),"hover delay")
+        expect(offer.sample(3,at:2.4,quiet:true) && offer.accepts(3,at:3),"high-five offer")
+        expect(!offer.accepts(2,at:3) && !offer.accepts(3,at:offer.end),"wrong seat or expired")
+        s.highFive(3)
+        expect(s.affection[3] == 2 && s.highFives == 1,"high-five reward")
+        var timer = Countdown(minutes:3,label:"休息",now:10)
+        timer.toggle(20)
+        expect(timer.remaining(500) == 170 && !timer.finished(500),"paused countdown")
+        timer.toggle(500)
+        expect(!timer.finished(669.9) && timer.finished(670) && timer.caption(670).contains("00:00"),"deadline")
+        expect(cleanNote(String(repeating:"🎸",count:81)).count == 80,"note clamp")
+        s.setNote(" A\r\nB\rC\nD ")
+        s.stickyFolded.toggle()
+        expect(s.stickyText == "A\nB\nC" && s.stickyFolded,"note fold")
+        expect(AchievementDef.all.count == 12 && s.unlock(on:"2026-01-05") == ["初次击掌"],"first unlock")
+        s.highFives = 10; s.patsTotal = 20; s.feedsTotal = 15; s.trashTotal = 10
+        s.focusDone = 3; s.countdowns = 3; s.ensemble6Seen = true; s.mishaps = 5
+        s.curtainCalls = 1; s.nightSeen = true; s.daysSeen = (1...7).map { dayKey(date(0,$0)) }
+        expect(s.unlock(on:"2026-01-07").count == 11 && s.unlock(on:"2026-01-08").isEmpty,"unlock once")
+        s.autoWeatherEnabled = true; s.manualWeather = .cold
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(s)
+        let copy = try JSONDecoder().decode(BandSettings.self,from:data)
+        let encoded = try encoder.encode(copy)
+        expect(encoded == data && copy.unlocked["first_five"] == "2026-01-05","v636 round trip")
+    }
+
     private static func checkCompanion() {
         func date(_ md:Int,_ hour:Int = 12) -> Date {
             localCalendar.date(from:DateComponents(year:2026,month:md/100,day:md%100,hour:hour))!
         }
+        func checkWindow(_ center:Date,_ mode:AccessoryMode) {
+            for offset in -2...2 {
+                let day = localCalendar.date(byAdding:.day,value:offset,to:center)!
+                expect(resolveAccessory(.auto,on:day) == (abs(offset) <= 1 ? mode : .none),"holiday boundary \(day)")
+                if mode == .party {
+                    for id in 0..<6 {
+                        let birthday = birthdayRole(on:day)
+                        let expected:AccessoryMode = offset == 0 && id == birthdayRole(on:center) ? .birthdayStar : .party
+                        expect(effectiveAccessory(for:id,resolved:.party,birthdayRole:birthday) == expected,"birthday team")
+                        expect(effectiveAccessory(for:id,resolved:.birthdayStar,birthdayRole:birthday) == .birthdayStar,"crown preview")
+                    }
+                    expect(birthdayRole(on:day) == (offset == 0 ? birthdayRole(on:center) : -1),"birthday greeting \(day)")
+                }
+            }
+        }
         expect(names == ["生","醒","亮","糊","虎","远"],"names table")
         for (role,md) in [725,305,1130,919,424,602].enumerated() {
+            checkWindow(date(md),.party)
             expect(birthdayRole(on:date(md)) == role,"birthdayRole \(md) -> \(role)")
             expect(resolveAccessory(.auto,on:date(md)) == .party,"birthday party hat \(md)")
             expect(resolveAccessory(.xmas,on:date(md)) == .xmas,"override xmas \(md)")
             expect(resolveAccessory(.none,on:date(md)) == .none,"override none \(md)")
         }
-        for md in [1220,1225,1228] { expect(resolveAccessory(.auto,on:date(md)) == .xmas,"xmas \(md)") }
-        for md in [101,120,131,201,220] { expect(resolveAccessory(.auto,on:date(md)) == .cny,"cny \(md)") }
-        for md in [102,119,221,815,1219,1229] {
+        checkWindow(date(1225),.xmas)
+        checkWindow(date(217),.cny)
+        checkWindow(localCalendar.date(from:DateComponents(year:2027,month:1,day:1,hour:12))!,.cny)
+        checkWindow(localCalendar.date(from:DateComponents(year:2027,month:2,day:6,hour:12))!,.cny)
+        for md in [119,125,221,815,1219,1228,1229] {
             expect(birthdayRole(on:date(md)) == -1 && resolveAccessory(.auto,on:date(md)) == .none,"regular \(md)")
         }
         expect(isLateNight(date(101,4)) && !isLateNight(date(101,5)),"isLateNight boundary")
@@ -248,6 +399,13 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
         for y in [248,628] {
             g.paint("#DFD1E9")
             g.fill(CGRect(x:20,y:y,width:1560,height:5))
+        }
+        for id in 0..<6 {
+            for prefix in ["petcny","sitbarcny","sitbaraltcny","petparty","sitbarparty","sitbaraltparty","petbstar","sitbarbstar","sitbaraltbstar"] {
+                let image = AssetLibrary.shared[prefix+String(id)]
+                let free = prefix.hasPrefix("pet")
+                expect(image.width == (free ? 1254 : 1024) && image.height == (prefix == "petparty" || prefix == "petbstar" ? 1400 : free ? 1254 : 1280),prefix+String(id))
+            }
         }
         let modes:[AccessoryMode] = [.xmas,.cny,.party]
         let moods:[Emote] = [.happy,.shy,.pout,.surprised,.none,.none]

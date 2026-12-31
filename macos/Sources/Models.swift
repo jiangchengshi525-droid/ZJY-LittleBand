@@ -30,10 +30,65 @@ enum FacingMode: Int, Codable, CaseIterable {
     }
 }
 
+
+enum WeatherMode:String, Codable, CaseIterable { case off, rain, cold, hot }
+enum DailyRoutinePhase { case none, morning, noon, afternoonTea, night, weekend }
+
+struct AchievementDef:Identifiable {
+    let id:String, title:String, hint:String, goal:Int
+    let progress:(BandSettings)->Int
+    static let all:[AchievementDef] = [
+        .init(id:"first_five", title:"初次击掌", hint:"和成员击掌", goal:1) { $0.highFives },
+        .init(id:"five_buddy", title:"击掌老铁", hint:"累计击掌", goal:10) { $0.highFives },
+        .init(id:"pat_master", title:"摸头狂魔", hint:"摸摸脑袋", goal:20) { $0.patsTotal },
+        .init(id:"snack_tycoon", title:"零食大亨", hint:"投喂零食", goal:15) { $0.feedsTotal },
+        .init(id:"trash_hero", title:"废稿粉碎机", hint:"回收废稿", goal:10) { $0.trashTotal },
+        .init(id:"focus_pro", title:"专注达人", hint:"完成番茄钟", goal:3) { $0.focusDone },
+        .init(id:"on_time", title:"守时大师", hint:"完成倒计时", goal:3) { $0.countdowns },
+        .init(id:"full_band", title:"全员集结", hint:"六人同台", goal:1) { $0.ensemble6Seen ? 1:0 },
+        .init(id:"stage_saver", title:"舞台救场王", hint:"化解舞台意外", goal:5) { $0.mishaps },
+        .init(id:"curtain_star", title:"完美谢幕", hint:"参加下班庆祝", goal:1) { $0.curtainCalls },
+        .init(id:"night_owl", title:"深夜陪练", hint:"夜间陪伴 22:30–05:00", goal:1) { $0.nightSeen ? 1:0 },
+        .init(id:"best_friend", title:"七日乐队挚友", hint:"不同日期相伴", goal:7) { $0.daysSeen.count },
+    ]
+}
+
 struct BandSettings: Codable {
+    var manualWeather:WeatherMode = .off
+    var autoWeatherEnabled:Bool = false
+    var nightSeen:Bool = false
+    var ensemble6Seen:Bool = false
+    var stickyFolded:Bool = false
+    var offWorkAutoEnabled:Bool = true
+    var offWorkHour:Int = 18
+    var offWorkMinute:Int = 0
+    var highFives:Int = 0
+    var patsTotal:Int = 0
+    var feedsTotal:Int = 0
+    var trashTotal:Int = 0
+    var countdowns:Int = 0
+    var mishaps:Int = 0
+    var curtainCalls:Int = 0
+    var focusDone:Int = 0
+    var stickyText:String = ""
+    var lastWeatherDate:String = ""
+    var lastWeatherSummary:String = ""
+    var lastOffWorkDate:String = ""
+    var daysSeen:[String] = []
+    var unlocked:[String:String] = [:]
+
     var current = 0, side: CGFloat = 180, sound = true, order = defaultOrder
     var dockMode = DockMode.taskbar, ensembleCount = 1, point: CGPoint?
     var facingMode: FacingMode = .smart
+    var memberFacing = Array(repeating: FacingMode.smart, count: 6)
+
+    func effectiveFacing(for id:Int) -> FacingMode {
+        memberFacing[id] == .smart ? facingMode : memberFacing[id]
+    }
+    mutating func setGlobalFacing(_ mode:FacingMode) {
+        facingMode = mode
+        memberFacing = Array(repeating:.smart,count:6)
+    }
     var musicReact: Bool = false
     var dndAuto: Bool = true
 
@@ -50,6 +105,9 @@ struct BandSettings: Codable {
         order = try c.decodeIfPresent([Int].self, forKey:.order) ?? order
         dockMode = try c.decodeIfPresent(DockMode.self, forKey:.dockMode) ?? dockMode
         ensembleCount = try c.decodeIfPresent(Int.self, forKey:.ensembleCount) ?? ensembleCount
+        if let modes = try? c.decode([FacingMode].self,forKey:.memberFacing), modes.count == 6 {
+            memberFacing = modes
+        }
         facingMode = try c.decodeIfPresent(FacingMode.self, forKey:.facingMode) ?? facingMode
         musicReact = try c.decodeIfPresent(Bool.self, forKey:.musicReact) ?? musicReact
         dndAuto = try c.decodeIfPresent(Bool.self, forKey:.dndAuto) ?? dndAuto
@@ -60,6 +118,31 @@ struct BandSettings: Codable {
         walkEnabled = try c.decodeIfPresent(Bool.self, forKey:.walkEnabled) ?? true
         sedentaryEnabled = try c.decodeIfPresent(Bool.self, forKey:.sedentaryEnabled) ?? true
         nowPlayingEnabled = try c.decodeIfPresent(Bool.self, forKey:.nowPlayingEnabled) ?? true
+        manualWeather = try c.decodeIfPresent(WeatherMode.self, forKey:.manualWeather) ?? manualWeather
+        autoWeatherEnabled = try c.decodeIfPresent(Bool.self, forKey:.autoWeatherEnabled) ?? autoWeatherEnabled
+        nightSeen = try c.decodeIfPresent(Bool.self, forKey:.nightSeen) ?? nightSeen
+        ensemble6Seen = try c.decodeIfPresent(Bool.self, forKey:.ensemble6Seen) ?? ensemble6Seen
+        stickyFolded = try c.decodeIfPresent(Bool.self, forKey:.stickyFolded) ?? stickyFolded
+        offWorkAutoEnabled = try c.decodeIfPresent(Bool.self, forKey:.offWorkAutoEnabled) ?? offWorkAutoEnabled
+        offWorkHour = try c.decodeIfPresent(Int.self, forKey:.offWorkHour) ?? offWorkHour
+        offWorkMinute = try c.decodeIfPresent(Int.self, forKey:.offWorkMinute) ?? offWorkMinute
+        highFives = try c.decodeIfPresent(Int.self, forKey:.highFives) ?? highFives
+        patsTotal = try c.decodeIfPresent(Int.self, forKey:.patsTotal) ?? patsTotal
+        feedsTotal = try c.decodeIfPresent(Int.self, forKey:.feedsTotal) ?? feedsTotal
+        trashTotal = try c.decodeIfPresent(Int.self, forKey:.trashTotal) ?? trashTotal
+        countdowns = try c.decodeIfPresent(Int.self, forKey:.countdowns) ?? countdowns
+        mishaps = try c.decodeIfPresent(Int.self, forKey:.mishaps) ?? mishaps
+        curtainCalls = try c.decodeIfPresent(Int.self, forKey:.curtainCalls) ?? curtainCalls
+        focusDone = try c.decodeIfPresent(Int.self, forKey:.focusDone) ?? focusDone
+        stickyText = try c.decodeIfPresent(String.self, forKey:.stickyText) ?? stickyText
+        lastWeatherDate = try c.decodeIfPresent(String.self, forKey:.lastWeatherDate) ?? lastWeatherDate
+        lastWeatherSummary = try c.decodeIfPresent(String.self, forKey:.lastWeatherSummary) ?? lastWeatherSummary
+        lastOffWorkDate = try c.decodeIfPresent(String.self, forKey:.lastOffWorkDate) ?? lastOffWorkDate
+        daysSeen = try c.decodeIfPresent([String].self, forKey:.daysSeen) ?? daysSeen
+        unlocked = try c.decodeIfPresent([String:String].self, forKey:.unlocked) ?? unlocked
+        stickyText = cleanNote(stickyText)
+        if !(0...23).contains(offWorkHour) { offWorkHour = 18 }
+        if !(0...59).contains(offWorkMinute) { offWorkMinute = 0 }
         point = try c.decodeIfPresent(CGPoint.self, forKey:.point)
     }
 
@@ -100,11 +183,17 @@ final class AssetLibrary {
         load("acc_xmas","配饰/hat_xmas")
         load("acc_cny","配饰/scarf_cny")
         load("acc_party","配饰/hat_party")
+        load("acc_bstar","配饰/crown_bstar")
+        load("prop_umbrella","配饰/prop_umbrella")
+        load("prop_earmuffs","配饰/prop_earmuffs")
+        load("prop_popsicle","配饰/prop_popsicle")
+        load("prop_coffee","配饰/prop_coffee")
+        load("prop_lamp","配饰/prop_lamp")
         let pets = try! FileManager.default.contentsOfDirectory(atPath:root.appendingPathComponent("音乐桌宠六人组").path)
         for i in 0..<6 {
             let file = pets.first { $0.hasPrefix("0\(i+1)-") && $0.hasSuffix(".png") }!
             load("pet\(i)", "音乐桌宠六人组/"+String(file.dropLast(4)))
-            for (key,dir) in ["sitbar":"坐栏","sitbaralt":"坐栏反","sleep":"打盹","peektop":"顶趴","peekleft":"左趴","peekright":"右趴",
+            for (key,dir) in ["petbstar":"盘腿寿星","sitbarbstar":"坐栏寿星","sitbaraltbstar":"坐栏寿星反","petparty":"盘腿派对","sitbarparty":"坐栏派对","sitbaraltparty":"坐栏派对反","petcny":"盘腿围巾","sitbarcny":"坐栏围巾","sitbaraltcny":"坐栏围巾反","petxmas":"盘腿圣诞","sitbar":"坐栏","sitbaralt":"坐栏反","sitbarxmas":"坐栏圣诞","sitbaraltxmas":"坐栏圣诞反","sleep":"打盹","peektop":"顶趴","peekleft":"左趴","peekright":"右趴",
                               "lift":"拎起","stand":"站姿","side":"侧走","sideb":"侧走B","walk":"接班","look":"回头"] {
                 load(key+String(i),dir+"/\(i)")
             }
@@ -124,13 +213,13 @@ final class AssetLibrary {
         return image
     }
     func verifyAllLoaded() -> Bool {
-        cache.count == 297 && cache.values.allSatisfy { $0.width > 0 && $0.height > 0 }
+        cache.count == 375 && cache.values.allSatisfy { $0.width > 0 && $0.height > 0 }
     }
 }
 
 enum AccessoryMode:Int, Codable, CaseIterable {
-    case auto = 0, none = 1, xmas = 2, cny = 3, party = 4
-    var label:String { ["自动","无","圣诞","围巾","派对"][rawValue] }
+    case auto = 0, none = 1, xmas = 2, cny = 3, party = 4, birthdayStar = 5
+    var label:String { ["自动","无","圣诞","围巾","派对","寿星"][rawValue] }
 }
 enum Emote:Int { case none = 0, happy = 1, shy = 2, pout = 3, surprised = 4 }
 
@@ -138,17 +227,43 @@ let localCalendar = Calendar(identifier:.gregorian)
 func monthDay(_ date:Date) -> Int {
     localCalendar.component(.month,from:date)*100 + localCalendar.component(.day,from:date)
 }
+func effectiveAccessory(for roleId:Int, resolved:AccessoryMode, birthdayRole:Int) -> AccessoryMode {
+    resolved == .party && roleId == birthdayRole ? .birthdayStar : resolved
+}
+
 func birthdayRole(on date:Date) -> Int {
     [725,305,1130,919,424,602].firstIndex(of:monthDay(date)) ?? -1
 }
-func isLateNight(_ date:Date) -> Bool { localCalendar.component(.hour,from:date) < 5 }
+func isLateNight(_ date:Date) -> Bool { routinePhase(date) == .night }
+private func adjacentDays(_ date:Date) -> [Date] {
+    [0,-1,1].compactMap { localCalendar.date(byAdding:.day,value:$0,to:date) }
+}
+func birthdayWindowRole(on date:Date) -> Int {
+    for day in adjacentDays(date) {
+        let role = birthdayRole(on:day)
+        if role >= 0 { return role }
+    }
+    return -1
+}
+func isChristmasWindow(on date:Date) -> Bool {
+    (1224...1226).contains(monthDay(date))
+}
+func isNewYearWindow(on date:Date) -> Bool {
+    [1231,101,102].contains(monthDay(date))
+}
+func isLunarNewYearWindow(on date:Date) -> Bool {
+    var lunar = Calendar(identifier:.chinese)
+    lunar.timeZone = localCalendar.timeZone
+    return adjacentDays(date).contains { day in
+        let parts = lunar.dateComponents(in:lunar.timeZone,from:day)
+        return parts.month == 1 && parts.day == 1 && !(parts.isLeapMonth ?? false)
+    }
+}
 func resolveAccessory(_ mode:AccessoryMode, on date:Date) -> AccessoryMode {
     guard mode == .auto else { return mode }
-    if birthdayRole(on:date) >= 0 { return .party }
-    switch monthDay(date) {
-    case 1220...1228: return .xmas
-    case 101,120...220: return .cny
-    default: return .none
-    }
+    if birthdayWindowRole(on:date) >= 0 { return .party }
+    if isChristmasWindow(on:date) { return .xmas }
+    if isNewYearWindow(on:date) || isLunarNewYearWindow(on:date) { return .cny }
+    return .none
 }
 func affectionLevel(_ xp:Int) -> Int { 1 + [50,120,220,360].filter { xp >= $0 }.count }

@@ -14,8 +14,22 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
 
 @MainActor final class AppController:NSObject, NSApplicationDelegate, ObservableObject {
     @Published var settings = BandSettings.load() {
-        didSet { settings.save(); synth.enabled = settings.sound; layout() }
+        didSet {
+            if !CommandLine.arguments.contains("--test") { settings.save() }
+            if settings.sound != oldValue.sound { synth.enabled = settings.sound }
+            let s = settings
+            if s.current != oldValue.current || s.order != oldValue.order ||
+                s.ensembleCount != oldValue.ensembleCount || s.side != oldValue.side ||
+                s.dockMode != oldValue.dockMode || s.point != oldValue.point ||
+                s.memberFacing != oldValue.memberFacing || s.facingMode != oldValue.facingMode ||
+                s.nowPlayingEnabled != oldValue.nowPlayingEnabled || s.walkEnabled != oldValue.walkEnabled {
+                layout()
+            }
+        }
     }
+    lazy var living = Living(self)
+    lazy var utility = Utility(self)
+    func closeTray() { pop.performClose(nil) }
     lazy var companion = Companion(self)
     @Published var track = ""
     @Published var reminders = ReminderQueue()
@@ -160,14 +174,20 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
         var s = settings
         s.dockMode = mode; s.point = nil
         if let count = count { s.ensembleCount = count }
+        let needsLayout = s.dockMode == settings.dockMode && s.point == settings.point &&
+            s.ensembleCount == settings.ensembleCount
         settings = s
+        if needsLayout { layout() }
+        if s.ensembleCount == 6 && !s.ensemble6Seen { progress { $0.ensemble6Seen = true } }
     }
     func drop(_ pet:PetCanvas,_ point:CGPoint,_ mode:DockMode) {
         if settings.ensembleCount == 1 {
+            if settings.point == point && settings.dockMode == mode { layout(); return }
             var s = settings; s.point = point; s.dockMode = mode; settings = s
         } else { overrides[pet.id] = (point,mode); layout() }
     }
     func layout() {
+        living.cancel()
         if !settings.nowPlayingEnabled && !track.isEmpty { track = "" }
         let s = settings, count = s.ensembleCount
         let start = s.order.firstIndex(of:s.current)!
@@ -180,6 +200,7 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
             if pet.id != role {
                 pet.pats.removeAll()
                 pet.expressionEnd = -10
+                pet.fiveAt = -10
                 pet.fed = -10
                 pet.dizzyEnd = -10
                 pet.circles = Circles()
@@ -203,16 +224,35 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
             pet.panel.orderFrontRegardless(); pet.needsDisplay = !dndHidden
         }
     }
-    func alternate(_ pet:PetCanvas, at rect:CGRect) -> Bool {
+    func setGlobalFacing(_ mode:FacingMode) {
+        settings.setGlobalFacing(mode)
+    }
+    func toggleMemberFacing(_ id:Int) {
+        let right = effectiveFacingRight(for:id)
+        settings.memberFacing[id] = right ? .left : .right
+    }
+    func effectiveFacingRight(for id:Int) -> Bool {
+        let pet = pets.prefix(settings.ensembleCount).first { $0.id == id }
+        let seat = pet?.seatIndex ?? settings.order.firstIndex(of:id) ?? 0
+        return facingRight(id,seat:seat,at:pet?.panel.frame ?? pets.first?.panel.frame ?? .zero)
+    }
+    private func facingRight(_ id:Int,seat:Int,at rect:CGRect) -> Bool {
         let center = CGPoint(x:rect.midX,y:rect.midY)
         let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? NSScreen.main
-        let right = settings.facingMode.facesRight(seat:pet.seatIndex,count:settings.ensembleCount,
+        return settings.effectiveFacing(for:id).facesRight(seat:seat,count:settings.ensembleCount,
             midX:rect.midX,screenMidX:screen?.frame.midX ?? rect.midX)
-        return useAltSit(pet.id,wantRight:right)
+    }
+    func alternate(_ pet:PetCanvas, at rect:CGRect) -> Bool {
+        useAltSit(pet.id,wantRight:facingRight(pet.id,seat:pet.seatIndex,at:rect))
     }
 
-    func pick(_ id:Int) { relay = nil; settings.current = id }
+    func pick(_ id:Int) {
+        let same = id == settings.current
+        relay = nil; settings.current = id
+        if same { layout() }
+    }
     func next(_ random:Bool = false) {
+        living.cancel()
         guard relay == nil else { return }
         let s = settings
         let nextID = random ? s.order.filter { $0 != s.current }.randomElement()! :
@@ -222,6 +262,7 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
         else { relay = (nextID,time); layout() }
     }
     private func pulse() {
+        living.cancel()
         guard !paused, !dndHidden, relay == nil else { return }
         guard time - lastKeyPulse > 0.045 else { return }
         pets.first?.cancelWalk()
@@ -255,15 +296,19 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
         let seconds = Int(ceil(max(0,pomoEndUptime-now)))
         return String(format:"%02d:%02d",seconds/60,seconds%60)
     }
+    func celebrateTimer(now:TimeInterval) {
+        cheer = time
+        celebrationStart = now
+        celebrationCheer = cheer
+    }
     func tickPomodoro(now:TimeInterval) {
         if now >= pomoBannerUntil { pomoBanner = nil }
         guard pomoState != .off, now >= pomoEndUptime else { return }
         if pomoState == .focus {
+            progress { $0.focusDone += 1 }
             startTimer(.rest,5,now)
             forceSleep = false
-            cheer = time
-            celebrationStart = now
-            celebrationCheer = cheer
+            celebrateTimer(now:now)
             for pet in pets.prefix(settings.ensembleCount) { pet.lastInteract = time }
             if settings.sound && !dndHidden { synth.play(7) }
             pomoBanner = "🍅 专注完成！休息 5 分钟伸个懒腰吧～"
@@ -297,7 +342,7 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
     }
     private func checkDND(_ now:TimeInterval) {
         guard now >= nextDND, !pop.isShown, chooser?.isKeyWindow != true,
-              reminderPanel?.isKeyWindow != true else { return }
+              reminderPanel?.isKeyWindow != true, !utility.editorIsKey else { return }
         nextDND = now+0.5
         let hidden = settings.dndAuto && fullscreen()
         guard hidden != dndHidden else { return }
@@ -381,20 +426,25 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
             let title = pomoBanner ?? (icon+pomoRemainingText(now:now))
             badge.show(title,rest:title.hasPrefix("☕"),above:pets[settings.ensembleCount/2])
         } else { badge.hide() }
+        let previousAccessory = companion.accessory
+        let previousBirthday = companion.birthdayId
+        living.tick(now,dt)
+        utility.tick(now)
         companion.tick(now,hasBadge:pomoState != .off || pomoBanner != nil)
+        let wardrobeChanged = previousAccessory != companion.accessory || previousBirthday != companion.birthdayId
         guard !dndHidden else { return }
-        if !paused { interact() }
+        if !paused && !living.busy { interact() }
         if let r = relay, time-r.start >= 5 { pick(r.target) }
         for pet in pets.prefix(settings.ensembleCount) {
             pet.updateDrag(dt)
-            let canWalk = settings.walkEnabled && settings.ensembleCount == 1 && !paused &&
+            let canWalk = !living.busy && settings.walkEnabled && settings.ensembleCount == 1 && !paused &&
                 relay == nil && !pop.isShown && chooser?.isKeyWindow != true && reminderPanel?.isKeyWindow != true
             pet.updateCompanion(now,allowWalk:canWalk)
             pet.updateIdle()
             let hit = pet.interactionRect.contains(NSEvent.mouseLocation)
             pet.panel.ignoresMouseEvents = pass || (pet.down == nil && !hit)
             pet.notes.removeAll { time-$0 > 1 }
-            if !paused || wasCelebrating || celebrationAge != nil || pet.lifting || pet.hover { pet.needsDisplay = true }
+            if wardrobeChanged || !paused || wasCelebrating || celebrationAge != nil || pet.lifting || pet.hover { pet.needsDisplay = true }
         }
     }
 }

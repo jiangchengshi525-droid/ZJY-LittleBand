@@ -15,8 +15,8 @@ using System.Collections.Generic;
 [assembly: AssemblyTitle("小小乐队")]
 [assembly: AssemblyDescription("小小乐队 · 生醒糊远亮虎桌面宠物")]
 [assembly: AssemblyProduct("小小乐队")]
-[assembly: AssemblyVersion("6.35.0.0")]
-[assembly: AssemblyFileVersion("6.35.0.0")]
+[assembly: AssemblyVersion("6.36.0.0")]
+[assembly: AssemblyFileVersion("6.36.0.0")]
 
 partial class Band : Window {
  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -132,7 +132,7 @@ partial class Band : Window {
    if (wide) { Relay(); return; }
    double now = clock.Elapsed.TotalSeconds;
    if (musicReact) PollMusic(now);
-   bool active = walking || now < dizzyUntil || now < gestureUntil || idleAnimating || (ensembleCount > 1 && AnySeatActive(now)) || armed || dragging || draggingEnsemble || fileHover || eatActive || Math.Abs(peekProgress - PeekTarget) > .005 || moving || cursorNear || activeNotes > 0 || Blinking(now) || (now - lastActiveTime < 1.35) || (now - touched < 0.90);
+   bool active = curtain!=null || sceneA>=0 || now-fiveAt<.8 || walking || now < dizzyUntil || now < gestureUntil || idleAnimating || (ensembleCount > 1 && AnySeatActive(now)) || armed || dragging || draggingEnsemble || fileHover || eatActive || Math.Abs(peekProgress - PeekTarget) > .005 || moving || cursorNear || activeNotes > 0 || Blinking(now) || (now - lastActiveTime < 1.35) || (now - touched < 0.90);
    if (!active && now - lastIdleDraw < 0.05) return;
    lastIdleDraw = now;
    Tick();
@@ -293,6 +293,7 @@ partial class Band : Window {
   if (wasForced && trayMenu != null) RefreshTrayMenu();
  }
  void ToggleSleep() {
+  CancelScene();
   AbortWalk();
   if (forceSleep) { Wake(true); return; }
   if (wide || relaying) return;
@@ -371,6 +372,7 @@ partial class Band : Window {
  }
 
  void Hit(bool spawnNote) {
+  CancelScene();
   double t = clock.Elapsed.TotalSeconds;
   AbortWalk();
   if (wide || frozen || t - last < 0.045) return;
@@ -582,7 +584,7 @@ partial class Band : Window {
   }
   heat = Math.Max(0, heat - dt * 1.25);
 
-  UpdateIdle(soloIdle, null, t, LiveSit && UseAltSit(id, WantRight(0,1)));
+  UpdateIdle(soloIdle, null, t, LiveSit && UseAltSit(id, WantRight(id,0,1)));
   // Smooth continuous singing mic-lower & accordion bellows envelopes
   double singTarget = (id != 0 && id != 2 && t < singUntil) ? 1.0 : 0.0;
   double singRate = singTarget > singEnv ? 14.0 : 6.2;
@@ -629,6 +631,7 @@ partial class Band : Window {
  int pending = -1;
 
  void Switch(int r) {
+  CancelScene();
   HidePreview();
   Wake(true);
   if(ensembleCount>1) {
@@ -730,6 +733,7 @@ partial class Band : Window {
  }
 
  void Pause() {
+  CancelScene();
   AbortWalk();
   HidePreview();
   EndDragLift(true); HideFood();
@@ -774,9 +778,49 @@ partial class Band : Window {
   return lines.Length >= 9 && int.TryParse(lines[8], out value) && value >= 0 && value <= 2
    ? (FacingMode)value : FacingMode.Smart;
  }
- bool WantRight(int seat, int count) {
+ readonly FacingMode[] memberFacing = new FacingMode[6];
+ static void ReadMemberFacing(string[] lines, FacingMode[] target) {
+  Array.Clear(target,0,target.Length);
+  if (lines.Length <= 16) return;
+  string[] values = lines[16].Split(',');
+  if (values.Length != 6) return;
+  for (int i=0; i<6; i++) {
+   int value;
+   if (int.TryParse(values[i],out value) && value >= 0 && value <= 2)
+    target[i] = (FacingMode)value;
+  }
+ }
+ bool HasCustomFacing() { return Array.Exists(memberFacing,m => m != FacingMode.Smart); }
+ void SetGlobalFacing(FacingMode mode) {
+  facingMode = mode;
+  Array.Clear(memberFacing,0,6);
+  RefreshFacingVisuals();
+  Save();
+  RefreshTrayMenu();
+ }
+ int FacingSeat(int roleId) {
+  if (ensembleCount <= 1) return 0;
+  Seat seat = SeatByRole(roleId);
+  return seat == null ? Math.Max(0,Array.IndexOf(order,roleId)) : seats.IndexOf(seat);
+ }
+ void ToggleMemberFacing(int roleId) {
+  memberFacing[roleId] = WantRight(roleId,FacingSeat(roleId),ensembleCount) ? FacingMode.Left : FacingMode.Right;
+  RefreshFacingVisuals();
+  Save();
+  RefreshTrayMenu();
+ }
+ void RefreshFacingVisuals() {
+  pId = -1;
+  if (ensembleCount > 1) RenderEnsemble(clock.Elapsed.TotalSeconds,0,double.NaN,double.NaN);
+  else if (!wide) Perform(clock.Elapsed.TotalSeconds,0);
+  art.InvalidateVisual();
+ }
+ bool WantRight(int roleId, int seat, int count, bool? soloSmartRight = null) {
+  if (roleId >= 0 && roleId < 6 && memberFacing[roleId] != FacingMode.Smart)
+   return memberFacing[roleId] == FacingMode.Right;
   if (facingMode != FacingMode.Smart) return facingMode == FacingMode.Right;
   if (count > 1) return seat < count / 2;
+  if (soloSmartRight.HasValue) return soloSmartRight.Value;
   Rect work = DockWork();
   return Left + Width / 2 < work.Left + work.Width / 2;
  }
@@ -939,7 +983,10 @@ partial class Band : Window {
    bounds.Union(new Rect(lx,ly,pill.Width,pill.Height));
    bounds.Inflate(5,5);
    int r=pet.id;
-   ImageSource source=bar ? pet.sitBar[r] : top ? pet.peekTopArt[r] : left ? pet.peekLeftArt[r] : pet.peekRightArt[r];
+   bool alt=bar && UseAltSit(r,pet.WantRight(r,pet.FacingSeat(r),pet.ensembleCount,
+    x+pet.Width/2 < work.Left+work.Width/2));
+   ImageSource source=bar ? (pet.SittingSprite(r,alt) ?? (alt ? pet.sitBarAlt[r] : pet.sitBar[r]))
+    : top ? pet.peekTopArt[r] : left ? pet.peekLeftArt[r] : pet.peekRightArt[r];
    Rect local=new Rect(gx-bounds.X,gy-bounds.Y,lx-bounds.X,ly-bounds.Y);
    if(lastSource==source && lastWidth==w && lastLocal==local) return bounds;
    lastSource=source; lastWidth=w; lastLocal=local;
@@ -1035,7 +1082,8 @@ partial class Band : Window {
     ((int)dockMode).ToString(), ensembleCount.ToString(), ((int)facingMode).ToString(),
     musicReact ? "1" : "0", dndAuto ? "1" : "0",
     string.Join(",", affection), ((int)accessoryMode).ToString(), walkEnabled ? "1" : "0",
-    sedentaryEnabled ? "1" : "0", nowPlayingEnabled ? "1" : "0"
+    sedentaryEnabled ? "1" : "0", nowPlayingEnabled ? "1" : "0",
+    string.Join(",", Array.ConvertAll(memberFacing, m => ((int)m).ToString()))
    });
   } catch (IOException) { }
   catch (UnauthorizedAccessException) { }
@@ -1059,8 +1107,10 @@ partial class Band : Window {
  System.Drawing.Point dragStart;
 
  void BindMouse() {
-  PreviewMouseDown += delegate { AbortWalk(); };
+  PreviewMouseDown += delegate { if(sceneA>=0) CancelScene(); AbortWalk(); };
   MouseLeftButtonDown += (s, e) => {
+   if (ConsumeFive(e.GetPosition(this))) { e.Handled=true; return; }
+   CancelScene();
    Wake(false);
    if (e.ClickCount == 2) { EndDragLift(true); EnsembleDoubleClick(); return; }
    if (wide || frozen) return;
@@ -1102,6 +1152,7 @@ partial class Band : Window {
 
   BindMouse();
   Closed += delegate {
+   CloseUtilities();
    HidePreview();
    if(preview!=null) { preview.Close(); preview=null; }
    if (zGuard != null) zGuard.Stop();
@@ -1167,6 +1218,7 @@ partial class Band : Window {
   ApplyDockPosition(dockMode, true);
   if (test) { InitStageResources(); InitNotePool(); return; }
   if (measuring) { LoadPet(2); BeginFrames(); Closed += delegate { EndFrames(); }; return; }
+  Load636();
   Setup();
   int restore=1;
   try {
@@ -1176,6 +1228,7 @@ partial class Band : Window {
     ReadCompanionPrefs(lines);
     restore=ReadCount(lines);
     facingMode = ReadFacing(lines);
+    ReadMemberFacing(lines,memberFacing);
     if (lines.Length >= 4) {
      int r = int.Parse(lines[0]), sz = int.Parse(lines[1]), px = int.Parse(lines[2]), py = int.Parse(lines[3]);
      if (r >= 0 && r < 6) {
@@ -1319,7 +1372,7 @@ partial class Band : Window {
   EnsureAboveTaskbar();
   prefs = Path.GetTempFileName();
   try { RunTests(); }
-  finally { File.Delete(prefs); }
+  finally { File.Delete(prefs); File.Delete(StatePath); }
  }
 
  void CheckSnapPreview() {
@@ -1352,8 +1405,28 @@ partial class Band : Window {
    var bar=new Border { Width=300,Height=58,Background=new SolidColorBrush(Color.FromRgb(41,40,58)) };
    cell.Children.Add(bar); Canvas.SetTop(bar,work.Bottom);
    var surface=new SnapCanvas();
-   Rect rect=surface.Place(this,mode,work,x,y);
    var ghost=(Image)surface.Children[0];
+   if(mode==DockMode.Taskbar) {
+    var savedAccessory=currentAccessory;
+    var savedFacing=memberFacing[id];
+    foreach(var modeToTest in new[]{AccessoryMode.None,AccessoryMode.Xmas,AccessoryMode.Cny,AccessoryMode.Party,AccessoryMode.BirthdayStar}) {
+     SetAccessory(modeToTest,currentBirthdayRole);
+     memberFacing[id]=savedFacing;
+     var set=EnsureAccessoryArt(AccessoryForRole(id));
+     var normal=set==null ? sitBar : set.sit;
+     var alternate=set==null ? sitBarAlt : set.alt;
+     surface.Place(this,mode,work,x-50,y);
+     if(ghost.Source!=normal[id]) throw new Exception("Snap smart right");
+     surface.Place(this,mode,work,x+50,y);
+     if(ghost.Source!=alternate[id]) throw new Exception("Snap smart left");
+     memberFacing[id]=FacingMode.Left;
+     surface.Place(this,mode,work,x-50,y);
+     if(ghost.Source!=alternate[id]) throw new Exception("Snap member facing");
+    }
+    memberFacing[id]=savedFacing;
+    SetAccessory(savedAccessory,currentBirthdayRole);
+   }
+   Rect rect=surface.Place(this,mode,work,x,y);
    if(((TextBlock)((Border)surface.Children[2]).Child).Text!=new[]{"坐这里","顶缘探头","左缘探头","右缘探头"}[i])
     throw new Exception("Snap caption "+mode);
    if(Math.Abs(rect.X+Canvas.GetLeft(ghost)-Left-Canvas.GetLeft(panel)-Canvas.GetLeft(art))>=.001 ||
@@ -1397,6 +1470,7 @@ partial class Band : Window {
    Thumb(i);
   }
   InitPoses();
+  CheckStartupAccessories();
   CheckDragAndEat();
   CheckSnapPreview();
   blinkNext = 4.0;
@@ -1417,7 +1491,7 @@ partial class Band : Window {
   var popup = TraySurface();
   popup.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
   Size measured = popup.DesiredSize;
-  if (measured.Height > 680 || measured.Width > 326 || measured.Width < 324) throw new Exception("Tray size " + measured);
+  if (measured.Height > 760 || measured.Width > 326 || measured.Width < 324) throw new Exception("Tray size " + measured);
   popup.Arrange(new Rect(measured));
   popup.UpdateLayout();
   var trayShot = new RenderTargetBitmap((int)Math.Ceiling(measured.Width), (int)Math.Ceiling(measured.Height), 96, 96, PixelFormats.Pbgra32);
@@ -1466,7 +1540,7 @@ partial class Band : Window {
   swap -= 1.28;
   Relay();
   Save();
-  if (!wide || !relaying || File.ReadAllLines(prefs).Length != 16) throw new Exception("Save");
+  if (!wide || !relaying || File.ReadAllLines(prefs).Length != 17) throw new Exception("Save");
   SwapOrder(0, 1);
   if (NextRole(1) != 0 || File.ReadAllLines(prefs)[5] != "1,0,3,5,2,4") throw new Exception("Swap");
   ResetOrder();
@@ -1499,6 +1573,7 @@ partial class Band : Window {
   CheckCompanionA();
   CheckCompanionB();
   CheckTools(trayShot);
+  CheckLiving();
  }
 
  [STAThread] static int Main(string[] args) {
@@ -1521,6 +1596,16 @@ partial class Band : Window {
 partial class Band {
  bool dragging, fileHover, eatActive;
  double pressedAt, liftAngle, liftVel, lastLiftX, eatStart;
+ void ClearPatFeedback(bool resetAllSeats = false) {
+  patGlyph.Opacity = 0;
+  twinkle.Opacity = 0;
+  twinkle.Visibility = Visibility.Collapsed;
+  touched = -10;
+  pat = 0;
+  if (resetAllSeats) {
+   foreach (Seat s in seats) { s.touched = -10; s.pat = 0; }
+  }
+ }
  void TryLift(double t, double dt) {
   if (wide || frozen) return;
   var q = Forms.Cursor.Position;
@@ -1533,6 +1618,7 @@ partial class Band {
    armed=false;
    dragging=true;
    liftStarted=t; poutShown=false;
+   ClearPatFeedback(false);
    HideFood();
    lastLiftX=dragStart.X/sx;
    art.Source=liftArt[id];
@@ -1568,6 +1654,7 @@ partial class Band {
    armed = false;
    draggingEnsemble = true;
    liftStarted=t; poutShown=false;
+   ClearPatFeedback(true);
    HideFood();
   }
   double sx, sy; GetDpiScale(out sx, out sy);
@@ -1584,6 +1671,11 @@ partial class Band {
   bool slidEnsemble = draggingEnsemble;
   armed = dragging = draggingEnsemble = false;
   if (IsMouseCaptured) ReleaseMouseCapture();
+  if (lifted || slidEnsemble) {
+   ClearPatFeedback(slidEnsemble);
+   stroke = clock.Elapsed.TotalSeconds;
+   if (slidEnsemble) foreach (Seat s in seats) s.stroke = stroke;
+  }
   if (slidEnsemble) { if (snap) Save(); return; }
   if (!lifted) return;
   turn.Angle=liftVel=liftAngle=0;
@@ -1664,6 +1756,7 @@ partial class Band {
   bool cancelled;
   if (SendToRecycleBin(paths,out cancelled)) {
    e.Effects=DragDropEffects.Move;
+   trashTotal++; Progress636();
    BeginEatAnimation(paths.Count);
    PlayEat();
   } else if (!cancelled) FoodNotice("文件被占用，吃不下去…");

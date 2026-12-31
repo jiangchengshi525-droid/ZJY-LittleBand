@@ -42,11 +42,35 @@ private struct Controls:View {
                 Spacer()
                 Button("排排坐整齐") { app.align() }.selected(true)
             }
-            Picker("朝向",selection:$app.settings.facingMode) {
-                ForEach(FacingMode.allCases,id:\.self) { mode in
-                    Text(mode.label).tag(mode)
+            if app.settings.memberFacing.contains(where: { $0 != .smart }) {
+                // Keep every global choice clickable, including the previous global mode.
+                HStack(spacing:2) {
+                    ForEach(FacingMode.allCases,id:\.self) { mode in
+                        Button { app.setGlobalFacing(mode) } label: {
+                            Text(mode.label).frame(maxWidth:.infinity,minHeight:24).contentShape(Rectangle())
+                        }
+                    }
+                }.background(Color(nsColor:ink("#F6F0FC"))).clipShape(RoundedRectangle(cornerRadius:7))
+            } else {
+                Picker("朝向",selection:Binding(get: { app.settings.facingMode },set: { app.setGlobalFacing($0) })) {
+                    ForEach(FacingMode.allCases,id:\.self) { mode in
+                        Text(mode.label).lineLimit(1).tag(mode)
+                    }
+                }.pickerStyle(.segmented).labelsHidden()
+            }
+            HStack(spacing:2) {
+                ForEach(app.settings.order,id:\.self) { id in
+                    let custom = app.settings.memberFacing[id] != .smart
+                    Button { app.toggleMemberFacing(id) } label: {
+                        Text(names[id] + (app.effectiveFacingRight(for:id) ? "→" : "←"))
+                            .frame(width:44,height:24)
+                            .foregroundColor(custom ? purple : Color(nsColor:ink("#44354F")))
+                            .background(custom ? Color(nsColor:ink("#E4D6FF")) : Color.clear)
+                            .clipShape(RoundedRectangle(cornerRadius:8))
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                 }
-            }.pickerStyle(.segmented).labelsHidden()
+            }
             HStack {
                 if app.pomoState == .off {
                     Button("🍅 专注 25分钟") { app.startPomoFocus() }
@@ -64,7 +88,7 @@ private struct Controls:View {
             }.selected(true)
             Divider()
             Picker("配饰",selection:$app.settings.accessoryMode) {
-                ForEach(AccessoryMode.allCases,id:\.self) { mode in Text(mode.label).tag(mode) }
+                ForEach(AccessoryMode.allCases,id:\.self) { mode in Text(mode.label).lineLimit(1).tag(mode) }
             }.pickerStyle(.segmented).labelsHidden()
             HStack {
                 ForEach(Snack.allCases,id:\.self) { snack in
@@ -74,10 +98,36 @@ private struct Controls:View {
                 }
                 Button("⏰ 提醒我") { app.showReminders() }.selected(true)
             }
-            Switches(app:app)
+            Group {
+                UtilityControls(app:app)
+                Switches(app:app)
+            }
         }
     }
 }
+private struct UtilityControls:View {
+    @ObservedObject var app:AppController
+    var body:some View {
+        VStack(spacing:6) {
+            HStack {
+                Text("天气")
+                ForEach(0..<5,id:\.self) { i in
+                    let mode:WeatherMode? = i == 4 ? nil : WeatherMode.allCases[i]
+                    let selected = app.settings.autoWeatherEnabled ? i == 4 : mode == app.settings.manualWeather
+                    Button(["无","雨伞","耳罩","冰棍","自动"][i]) { app.living.chooseWeather(mode) }
+                        .selected(selected)
+                }
+            }.help("自动天气每小时向 wttr.in 查询一次，网站会看到你的 IP 地址")
+            HStack {
+                Button("倒计时") { app.utility.show(.timer) }
+                Button("便利贴") { app.utility.show(.note) }
+                Button("成就") { app.utility.show(.badges) }
+                Button("🎉 下班庆祝") { app.closeTray(); app.living.startCurtain() }
+            }
+        }
+    }
+}
+
 private struct Switches:View {
     @ObservedObject var app:AppController
     var body:some View {
@@ -121,7 +171,8 @@ struct TrayMenuView:View {
                 Spacer()
                 Button("随机接唱") { app.next(true) }
             }.selected(true)
-            Controls(app:app)
+            ScrollView { Controls(app:app).padding(.horizontal,3) }
+                .frame(height:min(480,(NSScreen.main?.visibleFrame.height ?? 800)-260))
             if app.permission { Text("✓ 键盘联动已授权").foregroundColor(.green) }
             else {
                 Button("全局键盘联动需要权限 · 打开输入监控 ↗") {

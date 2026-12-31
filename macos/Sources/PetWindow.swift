@@ -14,23 +14,29 @@ class PetWindow:NSPanel {
     override func constrainFrameRect(_ frameRect:NSRect,to screen:NSScreen?) -> NSRect { frameRect }
 }
 final class SnapPreviewWindow:PetWindow {
-    func show(_ landing:Landing,_ id:Int,_ alt:Bool) {
+    func show(_ landing:Landing,_ id:Int,_ alt:Bool,_ companion:Companion) {
         if landing.mode == .free { orderOut(nil); return }
         ignoresMouseEvents = true
         let view = contentView as? PreviewCanvas ?? PreviewCanvas(frame:.zero)
         if contentView !== view { contentView = view }
+        view.weather = companion.app.living.weather
+        view.phase = companion.app.living.phase
+        view.accessory = companion.accessory
+        view.birthdayId = companion.birthdayId
         view.useAlt = alt; view.mode = landing.mode; view.id = id
         place(landing.rect,padding:50); orderFrontRegardless(); view.needsDisplay = true
     }
 }
 class Canvas:NSView {
     override var isFlipped:Bool { true }
+    var weather = WeatherMode.off, phase = DailyRoutinePhase.none
+    var birthdayId = -1
     var accessory = AccessoryMode.none, mood = Emote.none
     var useAlt = false
     var id = 0, mode = DockMode.free
     func drawRole(_ g:CGContext,_ r:CGRect,_ elapsed:CGFloat = 10,_ angle:CGFloat = 0,_ blink:CGFloat = 0,_ direction:CGFloat = 1,_ kick:CGFloat = 0) {
         if mode == .free || mode == .taskbar {
-            g.renderRoleFrame(id,sit:mode == .taskbar,rect:r,elapsed:elapsed,angle:angle,blink:blink,direction:direction,useAlt:useAlt,legSwing:kick,accessory:accessory,mood:mood)
+            g.renderRoleFrame(id,sit:mode == .taskbar,rect:r,elapsed:elapsed,angle:angle,blink:blink,direction:direction,useAlt:useAlt,legSwing:kick,accessory:accessory,birthdayId:birthdayId,mood:mood,weather:weather,phase:phase)
         } else {
             g.layer {
                 g.turn(0.22*angle,r.midX,r.midY)
@@ -69,6 +75,7 @@ final class PreviewCanvas:Canvas {
 final class PetCanvas:Canvas {
     unowned let app:AppController
     let panel = PetWindow()
+    var fiveAt:CGFloat = -10
     var padding:CGFloat = 60, beat:CGFloat = -10, pat:CGFloat = -10, eat:CGFloat = -10, lastInteract:CGFloat = 0
     var expression = Emote.none
     var expressionEnd:CGFloat = -10, flash:CGFloat = -10, lean:CGFloat = -10, confetti:CGFloat = -10
@@ -182,6 +189,8 @@ final class PetCanvas:Canvas {
     required init?(coder:NSCoder) { fatalError() }
     override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
     override func mouseDown(with event:NSEvent) {
+        if app.living.consume(self) { return }
+        app.living.cancel()
         wake()
         if app.relay != nil { return }
         if event.clickCount == 2 { app.next(); return }
@@ -192,7 +201,7 @@ final class PetCanvas:Canvas {
         guard let start = down else { return }
         let p = NSEvent.mouseLocation
         guard lifting || app.time-pressed >= 0.22 || hypot(p.x-start.x,p.y-start.y)>5 else { return }
-        lifting = true; wake()
+        lifting = true; pat = -10; wake()
         let s = app.settings.side
         let lw = s * 707 / 1254 * 1024 / 495
         let lh = lw * 1.25
@@ -201,24 +210,25 @@ final class PetCanvas:Canvas {
         padding = max(s, lh * 0.5)
         panel.place(CGRect(x:p.x-lw/2,y:p.y-0.87*lh,width:lw,height:lh),padding:padding)
         let landing = predictSnap(p,app.area(p),s)
-        app.preview.show(landing,id,app.alternate(self,at:landing.rect))
+        app.preview.show(landing,id,app.alternate(self,at:landing.rect),app.companion)
     }
     override func mouseUp(with event:NSEvent) {
         guard down != nil else { return }
         down = nil
         if lifting {
-            lifting = false; angle = 0; velocity = 0
+            lifting = false; angle = 0; velocity = 0; pat = -10
             app.preview.orderOut(nil)
             let p = NSEvent.mouseLocation
             let landing = predictSnap(p,app.area(p),app.settings.side)
             app.drop(self,p,landing.mode)
         } else { headPat(); app.synth.play(id) }
     }
-    override func rightMouseDown(with event:NSEvent) { cancelWalk(); app.choose() }
+    override func rightMouseDown(with event:NSEvent) { app.living.cancel(); cancelWalk(); app.choose() }
     override func scrollWheel(with event:NSEvent) {
         if event.scrollingDeltaY != 0 { app.resize(event.scrollingDeltaY > 0 ? 5 : -5) }
     }
     override func draggingEntered(_ sender:NSDraggingInfo) -> NSDragOperation {
+        app.living.cancel()
         wake(); hover = true; needsDisplay = true
         return sender.draggingSourceOperationMask.contains(.move) ? .move:.generic
     }
@@ -234,6 +244,7 @@ final class PetCanvas:Canvas {
         eat = app.time; failed = false; rejected = false
         do {
             for url in urls { try FileManager.default.trashItem(at:url,resultingItemURL:nil) }
+            app.progress { $0.trashTotal += 1 }
             app.synth.playEat(); return true
         } catch { failed = true; rejected = false; return false }
     }
@@ -241,6 +252,9 @@ final class PetCanvas:Canvas {
         let g = NSGraphicsContext.current!.cgContext
         g.clear(bounds)
         let r = bounds.insetBy(dx:padding,dy:padding), t = app.time
+        weather = app.living.weather
+        phase = app.living.phase
+        birthdayId = app.companion.birthdayId
         accessory = app.companion.accessory
         mood = t < expressionEnd ? expression : .none
         if lifting {
@@ -276,7 +290,10 @@ final class PetCanvas:Canvas {
             g.layer {
                 g.turn((mode == .free ? 4.0 : 1.8) + 1.4*sin(t*0.85 + CGFloat(id)), r.midX, pivot)
                 g.translateBy(x:0,y:pivot); g.scaleBy(x:1-0.01*slow,y:1+0.014*slow); g.translateBy(x:0,y:-pivot)
-                if mode == .taskbar { g.drawSleep(id,r,accessory) }
+                if mode == .taskbar {
+                    let effective = effectiveAccessory(for:id,resolved:accessory,birthdayRole:birthdayId)
+                    g.drawSleep(id,r,effective,weather:weather,phase:phase)
+                }
                 else { drawRole(g, r, 10, 0, 1.0, 1) }
             }
             for k in 0..<3 {
@@ -294,6 +311,15 @@ final class PetCanvas:Canvas {
             return
         }
         var pose = idlePose(r)
+        app.living.pose(self,rotation:&pose.tilt,lift:&pose.dip)
+        if t-fiveAt < 0.8 {
+            let u = (t-fiveAt)/0.8
+            for i in 0..<7 {
+                let a = CGFloat(i)*2*CGFloat.pi/7
+                let radius = r.width*(0.28+0.4*u)
+                label("✨",r.midX+cos(a)*radius,r.midY+sin(a)*radius-30,22*(1-u)+4,false)
+            }
+        }
         if app.companion.tired { pose.lids = max(0.64,pose.lids); pose.dip += 6 }
         pose.tilt += 7*sin(CGFloat.pi*unit((t-lean)/1.4))
         if t < dizzyEnd { pose.tilt += 12*sin(t*11) }
@@ -372,15 +398,16 @@ final class PetCanvas:Canvas {
     }
 }
 
-@MainActor func drawPomoBadge(_ text:String, rest:Bool, in rect:CGRect) {
+@MainActor func drawPomoBadge(_ text:String, rest:Bool, gold:Bool = false, in rect:CGRect) {
     let font = NSFont.monospacedDigitSystemFont(ofSize:13,weight:.semibold)
     let title = NSAttributedString(string:text,attributes:[
         .font:font, .foregroundColor:ink(rest ? "#16584B":"#922F33")])
     let size = title.size()
     let pill = NSBezierPath(roundedRect:rect.insetBy(dx:1,dy:1),xRadius:15,yRadius:15)
-    ink(rest ? "#CAF5E7":"#FFE0DA").setFill()
+    ink(gold ? "#FFF4CE" : rest ? "#CAF5E7":"#FFE0DA").setFill()
     pill.fill()
-    ink(rest ? "#63C8AF":"#FF9181").setStroke()
+    pill.lineWidth = gold ? 2:1
+    ink(gold ? "#DBA024" : rest ? "#63C8AF":"#FF9181").setStroke()
     pill.stroke()
     title.draw(at:CGPoint(x:rect.midX-size.width/2,y:rect.midY-size.height/2))
 }
@@ -390,6 +417,7 @@ final class TimerBadge:Canvas {
     private var text = "", rest = false
     private var desiredWidth:CGFloat = 94
     func hide() { if panel.isVisible { panel.orderOut(nil) } }
+    var gold = false
     var dismiss:(()->Void)?
     override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
     override func mouseDown(with event:NSEvent) { dismiss?() }
@@ -419,6 +447,6 @@ final class TimerBadge:Canvas {
     }
     override func draw(_ dirtyRect:NSRect) {
         NSGraphicsContext.current?.cgContext.clear(bounds)
-        drawPomoBadge(text,rest:rest,in:bounds)
+        drawPomoBadge(text,rest:rest,gold:gold,in:bounds)
     }
 }
