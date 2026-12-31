@@ -40,7 +40,7 @@ struct Countdown {
     }
     func finished(_ now:Double) -> Bool { paused == nil && now >= deadline }
     func caption(_ now:Double) -> String {
-        let n = Int(ceil(remaining(now)))
+        let n = Int(ceil(max(0,remaining(now)-1e-6)))
         return (paused == nil ? "⏱ ":"▶ ")+String(format:"%02d:%02d",n/60,n%60)+" "+label
     }
 }

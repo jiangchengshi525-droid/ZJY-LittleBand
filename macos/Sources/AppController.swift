@@ -293,7 +293,7 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
     }
     func stopPomo() { startTimer(.off,0,0) }
     func pomoRemainingText(now:TimeInterval) -> String {
-        let seconds = Int(ceil(max(0,pomoEndUptime-now)))
+        let seconds = Int(ceil(max(0,pomoEndUptime-now-1e-6)))
         return String(format:"%02d:%02d",seconds/60,seconds%60)
     }
     func celebrateTimer(now:TimeInterval) {
