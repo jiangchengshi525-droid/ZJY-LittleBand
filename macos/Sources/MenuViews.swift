@@ -159,7 +159,7 @@ struct TrayMenuView:View {
                     }
                 }
                 Spacer()
-                Button("选角") { app.choose() }
+                Button("选角") { app.closeTray(); app.choose() }
             }
             HStack {
                 ForEach(app.settings.order,id:\.self) { id in

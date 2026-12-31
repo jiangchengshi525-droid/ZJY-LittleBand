@@ -223,7 +223,11 @@ final class PetCanvas:Canvas {
             app.drop(self,p,landing.mode)
         } else { headPat(); app.synth.play(id) }
     }
-    override func rightMouseDown(with event:NSEvent) { app.living.cancel(); cancelWalk(); app.choose() }
+    override func rightMouseDown(with event:NSEvent) {
+        guard down == nil, !lifting else { return }
+        app.living.cancel(); cancelWalk()
+        app.showMenu(from:self, at:convert(event.locationInWindow, from:nil))
+    }
     override func scrollWheel(with event:NSEvent) {
         if event.scrollingDeltaY != 0 { app.resize(event.scrollingDeltaY > 0 ? 5 : -5) }
     }

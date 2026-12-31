@@ -36,7 +36,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>小小乐队</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>636</string>
-<key>CFBundleShortVersionString</key><string>6.36.0</string>
+<key>CFBundleShortVersionString</key><string>6.36.1</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
@@ -56,6 +56,6 @@ codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
 "$exe" --test
 ln -s /Applications "$work/image/Applications"
-hdiutil create -ov -format UDZO -volname "LittleBand 6.36 Beta" -srcfolder "$work/image" LittleBand-macOS-v6.36-beta.dmg
+hdiutil create -ov -format UDZO -volname "LittleBand 6.36.1 Beta" -srcfolder "$work/image" LittleBand-macOS-v6.36.1-beta.dmg
 if [[ -e macos/build/LittleBand.app ]]; then mv macos/build/LittleBand.app "$work/previous.app"; fi
 mv "$app" macos/build/LittleBand.app

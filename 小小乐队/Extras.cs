@@ -541,8 +541,35 @@ partial class Band {
   frame.Children.Add(TrayBoard());
  }
 
+ static void TestTrayMenuPlacement() {
+  Rect work = new Rect(100, 50, 1000, 900);
+  if (PlaceTrayMenu(600, work.Bottom, 300, 500, work).Y != work.Bottom - 500 - 8)
+   throw new Exception("Tray menu above taskbar");
+  if (PlaceTrayMenu(600, work.Bottom + 36, 300, 500, work).Y != work.Bottom - 500 - 6)
+   throw new Exception("Tray menu overlaps bottom taskbar");
+  if (PlaceTrayMenu(600, work.Top - 36, 300, 500, work).Y != work.Top + 6)
+   throw new Exception("Tray menu overlaps top taskbar");
+  if (PlaceTrayMenu(600, 50, 300, 500, work).Y != 50 + 8)
+   throw new Exception("Tray menu below top edge");
+  Rect compact = new Rect(100, 50, 800, 520);
+  if (PlaceTrayMenu(500, 200, 300, 500, compact).Y != compact.Top + 6 ||
+      PlaceTrayMenu(500, 400, 300, 500, compact).Y != compact.Bottom - 500 - 6)
+   throw new Exception("Tray menu compact screen");
+  if (PlaceTrayMenu(work.Left, 500, 300, 500, work).X != work.Left + 6 ||
+      PlaceTrayMenu(work.Right, 500, 300, 500, work).X != work.Right - 300 - 6)
+   throw new Exception("Tray menu horizontal edges");
+ }
+ static Point PlaceTrayMenu(double px, double py, double width, double height, Rect work) {
+  double left = ClampRange(px - width / 2, work.Left + 6, work.Right - width - 6);
+  double top;
+  if (py - height - 8 >= work.Top + 6) top = py - height - 8;
+  else if (py + 8 + height <= work.Bottom - 6) top = py + 8;
+  else top = py - height / 2;
+  top = ClampRange(top, work.Top + 6, work.Bottom - height - 6);
+  return new Point(left, top);
+ }
  void ShowTrayMenu() {
-  AbortWalk();
+  AbortWalk(); CancelScene();
   if (!IsVisible) return;
   if (chooser != null) chooser.Close();
   if (trayMenu != null) trayMenu.Close();
@@ -556,12 +583,12 @@ partial class Band {
   Size natural = surface.DesiredSize;
   double scale = Math.Min(1, Math.Min((work.Width - 12) / natural.Width, (work.Height - 12) / natural.Height));
   if (scale < 1) surface.LayoutTransform = new ScaleTransform(scale,scale);
+  Point pos = PlaceTrayMenu(px, py, natural.Width * scale, natural.Height * scale, work);
   var w = new Window {
    Owner = this, WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
    Topmost = true, ShowInTaskbar = false, ResizeMode = ResizeMode.NoResize,
    SizeToContent = SizeToContent.WidthAndHeight, Content = surface,
-   Left = ClampRange(px - natural.Width * scale / 2, work.Left + 6, work.Right - natural.Width * scale - 6),
-   Top = ClampRange(py - natural.Height * scale, work.Top + 6, work.Bottom - natural.Height * scale - 6)
+   Left = pos.X, Top = pos.Y
   };
   trayMenu = w;
   w.Deactivated += delegate { if (w.IsVisible) w.Close(); };

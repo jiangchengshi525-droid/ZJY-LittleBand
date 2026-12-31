@@ -137,6 +137,28 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
         badge.hide(); preview.close(); chooser?.close()
         NSStatusBar.system.removeStatusItem(status)
     }
+    static func menuAnchor(mode:DockMode, bounds:CGRect, padding:CGFloat) -> (CGRect, NSRectEdge) {
+        let inset = bounds.insetBy(dx:padding, dy:padding)
+        let rect = (inset.width > 1 && inset.height > 1) ? inset : bounds
+        let edge:NSRectEdge
+        switch mode {
+        case .peekTop: edge = .maxY
+        case .peekLeft: edge = .maxX
+        case .peekRight: edge = .minX
+        case .taskbar, .free: edge = .minY
+        }
+        return (rect, edge)
+    }
+    func showMenu(from pet:PetCanvas, at point:CGPoint) {
+        refreshKeyboardAccess()
+        autostart = (SMAppService.mainApp.status == .enabled)
+        chooser?.orderOut(nil)
+        if pop.isShown { pop.performClose(nil) }
+        let (rect, edge) = AppController.menuAnchor(mode:pet.mode, bounds:pet.bounds, padding:pet.padding)
+        if #available(macOS 14, *) { NSApp.activate() }
+        else { NSApp.activate(ignoringOtherApps:true) }
+        pop.show(relativeTo:rect, of:pet, preferredEdge:edge)
+    }
     @objc private func toggle() {
         refreshKeyboardAccess()
         autostart = (SMAppService.mainApp.status == .enabled)

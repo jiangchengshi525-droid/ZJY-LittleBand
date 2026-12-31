@@ -15,8 +15,8 @@ using System.Collections.Generic;
 [assembly: AssemblyTitle("小小乐队")]
 [assembly: AssemblyDescription("小小乐队 · 生醒糊远亮虎桌面宠物")]
 [assembly: AssemblyProduct("小小乐队")]
-[assembly: AssemblyVersion("6.36.0.0")]
-[assembly: AssemblyFileVersion("6.36.0.0")]
+[assembly: AssemblyVersion("6.36.1.0")]
+[assembly: AssemblyFileVersion("6.36.1.0")]
 
 partial class Band : Window {
  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -1138,7 +1138,11 @@ partial class Band : Window {
     else TryLift(clock.Elapsed.TotalSeconds, 0);
    }
   };
-  MouseRightButtonUp += delegate { Choose(false); };
+  MouseRightButtonUp += (s, e) => {
+   if (dragging || draggingEnsemble) return;
+   e.Handled = true;
+   ShowTrayMenu();
+  };
   MouseWheel += (s, e) => { if (!dragging && !draggingEnsemble) ResizePet(side + Math.Sign(e.Delta) * 20); };
  }
  void Setup() {
@@ -1368,6 +1372,7 @@ partial class Band : Window {
  }
 
  void Test() {
+  TestTrayMenuPlacement();
   if (hwnd != IntPtr.Zero) throw new InvalidOperationException("Expected a headless test window.");
   EnsureAboveTaskbar();
   prefs = Path.GetTempFileName();

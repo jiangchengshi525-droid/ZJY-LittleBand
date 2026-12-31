@@ -247,8 +247,19 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
         stage("done")
     }
 
-    private static func checkLiving(_ legacy:BandSettings) throws {
-        stage("living and utilities 6.36.0")
+    @MainActor private static func checkLiving(_ legacy:BandSettings) throws {
+        stage("pet menu anchors")
+        let bounds = CGRect(x:10,y:20,width:200,height:160)
+        let anchors:[(DockMode,NSRectEdge)] = [
+            (.taskbar,.minY),(.peekTop,.maxY),(.peekLeft,.maxX),(.peekRight,.minX),(.free,.minY)
+        ]
+        for (mode,expected) in anchors {
+            let (rect,edge) = AppController.menuAnchor(mode:mode,bounds:bounds,padding:20)
+            expect(rect == CGRect(x:30,y:40,width:160,height:120) && edge == expected,"menu anchor \(mode)")
+        }
+        let fallback = AppController.menuAnchor(mode:.free,bounds:bounds,padding:80)
+        expect(fallback.0 == bounds,"empty menu inset")
+        stage("living and utilities 6.36.1")
         var s = legacy
         expect(!s.autoWeatherEnabled && s.manualWeather == .off && s.stickyText.isEmpty,"private defaults")
         expect(s.highFives == 0 && s.daysSeen.isEmpty && s.unlocked.isEmpty,"legacy progress")
