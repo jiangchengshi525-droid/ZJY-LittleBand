@@ -237,10 +237,11 @@ partial class Band {
  bool LiveSit { get { return dockMode == DockMode.Taskbar && !relaying && !dragging && !Sleeping && sitBar[id] != null; } }
  double phrase = -5;
 
- void Strum(double t) {
+ void Strum(double t, double strength = 1.0) {
   if (t - strumAt < 0.075) return;
+  double span = 0.38 + 0.62 * ClampRange(strength, 0.20, 1.45);
   fromAngle = angle;
-  goalAngle = goalAngle > 0 ? -13.5 : 14.5;
+  goalAngle = goalAngle > 0 ? -13.5 * span : 14.5 * span;
   strumAt = t;
  }
 
@@ -771,6 +772,7 @@ partial class Band {
   }
   double f=time-phrase;
   double mouth=time>=0 && f>=0 && f<.40 ? Ease(f/.075)*(1-Ease((f-.16)/.22)) : 0;
+  mouth *= 0.45 + 0.55 * Math.Min(1.2, singPower);
   double blink=time>=0 && id!=1 ? UpdateBlink(time,headPat) : 0;
   bool useAlt = frameIsSit && UseAltSit(id, WantRight(id,0,1));
   double legSwing = frameIsSit ? Math.Round(soloIdle.swing * SwingSteps) / SwingSteps : 0;

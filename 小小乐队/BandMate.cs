@@ -14,6 +14,7 @@ partial class Band {
   public readonly IdleMotion idle = new IdleMotion();
   public int id;
   public double cx, phase;
+  public double power = 1.0;
   public double strumAt = -5, fromAngle, goalAngle, angle;
   public double singUntil = -5, singEnv, phrase = -5;
   public double bellowsPos, bellowsTarget, bellowsAt = -5;
@@ -84,6 +85,7 @@ partial class Band {
  }
 
  bool AnySeatActive(double now) {
+  if (musicLevel > 0.015) return true;
   for (int i = 0; i < seats.Count; i++) {
    Seat s = seats[i];
    if ((now >= s.blinkStart && now - s.blinkStart < 0.265) ||
@@ -181,24 +183,29 @@ partial class Band {
   lastActiveTime = clock.Elapsed.TotalSeconds;
  }
 
- void StrikeSeat(Seat s, double t) {
+ void StrikeSeat(Seat s, double t, double strength = 1.0) {
+  double p = ClampRange(strength, 0.20, 1.45);
+  s.power = p;
   if (s.id == 0) {
    if (t - s.strumAt >= 0.075) {
+    double span = 0.38 + 0.62 * p;
     s.fromAngle = s.angle;
-    s.goalAngle = s.goalAngle > 0 ? -13.5 : 14.5;
+    s.goalAngle = s.goalAngle > 0 ? -13.5 * span : 14.5 * span;
     s.strumAt = t;
    }
   } else if (s.id == 2) {
    if (t - s.bellowsAt >= 0.145) {
+    double amp = 0.36 + 0.64 * Math.Min(1.20, p);
     s.bellowsDir = -s.bellowsDir;
-    s.bellowsTarget = s.bellowsDir > 0 ? 1.0 : -0.82;
+    s.bellowsTarget = s.bellowsDir > 0 ? 1.0 * amp : -0.82 * amp;
     s.bellowsAt = t;
    }
   } else {
-   s.singUntil = Math.Max(s.singUntil, t + 0.48);
+   s.singUntil = Math.Max(s.singUntil, t + 0.28 + 0.24 * p);
    if (t - s.phrase > 0.22) s.phrase = t;
   }
-  s.heat = Math.Min(1, s.heat + 0.24);
+  double heatCap = Math.Min(1.0, 0.22 + 0.78 * p);
+  s.heat = Math.Min(heatCap, s.heat + 0.08 + 0.20 * p);
   s.last = t;
  }
 
@@ -347,11 +354,13 @@ partial class Band {
      s.x += (tx - s.x) * follow;
      s.beat += dt * (11 + s.heat * 18);
      double amp = Math.Exp(-4.6 * (t - s.last));
-     double tTilt = amp * Math.Sin((t - s.last) * 18) * 1.5 + s.heat * 0.75 * Math.Sin(s.beat);
-     double tAlt = 1.5 * Math.Sin(BreathTime(t) * 2.1 + s.phase) + amp * 5.2 + s.heat * 1.4 * Math.Cos(s.beat);
+     double gLevel = musicReact && !sleepingNow ? musicLevel : 0;
+     double gp = musicPhase + i * 0.38;
+     double tTilt = amp * Math.Sin((t - s.last) * 18) * (1.8 * s.power) + s.heat * 1.05 * Math.Sin(s.beat) + gLevel * 3.6 * Math.Sin(gp);
+     double tAlt = 1.5 * Math.Sin(BreathTime(t) * 2.1 + s.phase) + amp * (6.2 * s.power) + s.heat * 1.8 * Math.Cos(s.beat) + gLevel * 4.5 * Math.Abs(Math.Sin(gp));
      s.tilt += (tTilt - s.tilt) * (1 - Math.Exp(-dt * 20));
      s.altitude += (tAlt - s.altitude) * (1 - Math.Exp(-dt * 18));
-     double tBounce = amp * 0.9 + s.heat * 0.25 * Math.Abs(Math.Sin(s.beat * 0.5));
+     double tBounce = amp * (1.05 * s.power) + s.heat * 0.32 * Math.Abs(Math.Sin(s.beat * 0.5)) + gLevel * 0.45 * Math.Abs(Math.Sin(gp));
      s.bounceScale += (tBounce - s.bounceScale) * (1 - Math.Exp(-dt * 22));
     }
     double fTouch = t - s.touched;
@@ -394,6 +403,7 @@ partial class Band {
     }
     double pf = t - s.phrase;
     double mouth = pf >= 0 && pf < 0.40 ? Ease(pf / 0.075) * (1 - Ease((pf - 0.16) / 0.22)) : 0;
+    mouth *= 0.45 + 0.55 * Math.Min(1.2, s.power);
     double blink = UpdateSeatBlink(s, t);
     double br = Math.Sin(BreathTime(t) * 2.10 + s.phase);
     double gain = s == teaseSeat ? teaseBoost : 1;

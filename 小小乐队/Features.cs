@@ -63,7 +63,8 @@ partial class Band {
  IMMDeviceEnumerator devices;
  IAudioMeterInformation meter;
  string endpointId;
- double retryAt, checkEndpointAt, nextPeak, audioAvg, eatQuietUntil;
+ double retryAt, checkEndpointAt, nextPeak, eatQuietUntil;
+ double audioFast, audioSlow, audioRefPeak, musicLevel, musicPhase, musicBeatPower;
  double lastMusicBeat = -1, lastMusicNote = -1;
 
  static void ReleaseAudioRef(object value) {
@@ -78,7 +79,7 @@ partial class Band {
   ReleaseAudioRef(devices);
   devices = null;
   endpointId = null;
-  audioAvg = 0;
+  audioFast = audioSlow = audioRefPeak = musicLevel = musicBeatPower = 0;
  }
 
  void RefreshEndpoint() {
@@ -98,7 +99,7 @@ partial class Band {
    meter = next;
    obj = null;
    endpointId = current;
-   audioAvg = 0;
+   audioFast = audioSlow = audioRefPeak = musicLevel = musicBeatPower = 0;
   } finally {
    ReleaseAudioRef(obj);
    ReleaseAudioRef(dev);
@@ -132,26 +133,61 @@ partial class Band {
  }
 
  void PollMusic(double t) {
-  if (forceSleep || t < nextPeak || t - lastSound < .45 || t < eatQuietUntil) return;
-  nextPeak = t + .049;
+  if (forceSleep) { musicLevel = 0; return; }
+  if (t < nextPeak) return;
+  nextPeak = t + .033;
+  if (t - lastSound < .45 || t < eatQuietUntil) {
+   DecayMusic();
+   return;
+  }
   ReactToPeak(t, ReadSystemAudioPeak());
  }
 
- void ReactToPeak(double t, float peak) {
-  if (!forceSleep && peak > .018f && (peak > audioAvg * 1.25 + .014 ||
-      (peak > .05f && t - lastMusicBeat > .34)) && t - lastMusicBeat >= .16)
-   MusicBeat(t);
-  audioAvg += .16 * (peak - audioAvg);
+ void DecayMusic() {
+  audioRefPeak *= 0.9975;
+  audioFast *= 0.80;
+  audioSlow *= 0.92;
+  musicLevel *= 0.86;
+  if (musicLevel < 0.004) musicLevel = 0;
  }
 
- void MusicBeat(double t) {
+ void ReactToPeak(double t, float peak) {
+  if (forceSleep) { musicLevel = 0; return; }
+  audioRefPeak = Math.Max(peak, audioRefPeak * 0.9975);
+  double refCeil = Math.Max(0.22, audioRefPeak);
+  double env = Math.Max(audioFast, peak * 0.85);
+  double rel = ClampRange((env - 0.012) / Math.Max(0.16, refCeil - 0.012), 0, 1);
+  double absLoud = ClampRange((env - 0.012) / 0.85, 0, 1);
+  double loud = Math.Pow(0.65 * rel + 0.35 * absLoud, 1.35);
+  double deltaFast = Math.Max(0, peak - audioFast);
+  double deltaSlow = Math.Max(0, peak - audioSlow);
+  double punch = ClampRange((deltaFast * 2.4 + deltaSlow * 1.4) / Math.Max(0.22, refCeil), 0, 1);
+  double targetLevel = peak <= 0.014f ? 0 : ClampRange(0.75 * loud + 0.35 * punch, 0, 1);
+  musicLevel += (targetLevel > musicLevel ? 0.35 : 0.14) * (targetLevel - musicLevel);
+  if (musicLevel < 0.004 && targetLevel == 0) musicLevel = 0;
+
+  double grooveGap = 0.62 - 0.36 * loud;
+  bool transientHit = peak > .018f && (peak > audioFast * 1.15 + .012 || peak > audioSlow * 1.22 + .018);
+  bool grooveHit = peak > .028f && t - lastMusicBeat >= grooveGap;
+  if ((transientHit || grooveHit) && t - lastMusicBeat >= .15) {
+   double strength = ClampRange(0.20 + 0.88 * loud + 0.42 * punch, 0.20, 1.45);
+   MusicBeat(t, strength);
+  }
+  audioFast += (peak > audioFast ? 0.55 : 0.20) * (peak - audioFast);
+  audioSlow += (peak < 0.015f ? 0.08 : 0.025) * (peak - audioSlow);
+ }
+
+ void MusicBeat(double t, double strength = 1.0) {
   Wake(true);
   lastMusicBeat = t;
+  musicBeatPower = strength;
   if (ensembleCount > 1) {
-   foreach (Seat seat in seats) StrikeSeat(seat, t);
-  } else Strike(t);
-  if (t - lastMusicNote >= .42) {
+   foreach (Seat seat in seats) StrikeSeat(seat, t, strength);
+  } else Strike(t, strength);
+  double noteGap = ClampRange(1.05 - 0.68 * strength, 0.24, 1.05);
+  if (t - lastMusicNote >= noteGap) {
    FeatureNote(t, 0);
+   if (strength >= 1.20 && ensembleCount > 1) FeatureNote(t, .08);
    lastMusicNote = t;
   }
  }
@@ -391,6 +427,83 @@ partial class Band {
   else Canvas.SetTop(pomoBadge, ClampRange(head - size.Height - 6, y0, y1 - size.Height));
  }
 
+ void ResetMusicTestSeats() {
+  foreach (Seat s in seats) {
+   s.strumAt = s.bellowsAt = s.singUntil = s.phrase = s.last = -5;
+   s.angle = s.fromAngle = s.goalAngle = s.bellowsTarget = s.heat = 0;
+   s.bellowsDir = 1;
+   s.power = 1.0;
+  }
+ }
+
+ void CheckMusicDynamics() {
+  Seat guitar = seats.Find(delegate(Seat s) { return s.id == 0; });
+  Seat accordion = seats.Find(delegate(Seat s) { return s.id == 2; });
+  ClearNotes();
+  ResetMusicTestSeats();
+  ReleaseMeter();
+  audioRefPeak = 0.95;
+  lastMusicBeat = lastMusicNote = -1;
+  ReactToPeak(12.0, .09f);
+  double quietPower = musicBeatPower, quietLevel = musicLevel;
+  double quietAngle = Math.Abs(guitar.goalAngle), quietBellows = Math.Abs(accordion.bellowsTarget), quietHeat = guitar.heat;
+  if (lastMusicBeat != 12 || quietPower >= .55 || quietLevel <= 0 || quietAngle <= 0 ||
+      quietBellows <= 0 || quietHeat <= 0 || activeNotes != 1) throw new Exception("Quiet dynamics");
+
+  // Compare the same stroke direction and initial heat for both passages.
+  ResetMusicTestSeats();
+  ReactToPeak(13.0, .96f);
+  double loudLevel = musicLevel;
+  double loudAngle = Math.Abs(guitar.goalAngle), loudBellows = Math.Abs(accordion.bellowsTarget), loudHeat = guitar.heat;
+  if (lastMusicBeat != 13 || musicBeatPower <= 1 || musicBeatPower <= quietPower * 1.8 ||
+      loudLevel <= quietLevel || loudAngle <= quietAngle * 1.5 || loudBellows <= quietBellows * 1.5 ||
+      loudHeat <= quietHeat * 1.5 || activeNotes != 3) throw new Exception("Chorus dynamics");
+
+  for (int i = 1; i <= 25; i++) {
+   double before = musicLevel;
+   ReactToPeak(13 + i * .033, 0f);
+   if (lastMusicBeat != 13 || Math.Abs(musicLevel - before * .86) > 1e-9)
+    throw new Exception("Silent decay at " + i);
+  }
+  if (musicLevel >= .05) throw new Exception("Residual groove");
+  Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+   "Quiet/chorus power={0:F9}/{1:F9} level={2:F9}/{3:F9} angle={4:F9}/{5:F9} bellows={6:F9}/{7:F9} heat={8:F9}/{9:F9} silence25={10:F9} lastBeat={11}",
+   quietPower, musicBeatPower, quietLevel, loudLevel, quietAngle, loudAngle, quietBellows, loudBellows, quietHeat, loudHeat, musicLevel, lastMusicBeat));
+
+  ReleaseMeter();
+  musicPhase = 0;
+  lastMusicBeat = lastMusicNote = -1;
+  strikePower = singPower = 1.0;
+  ResetMusicTestSeats();
+  ensembleNoteCursor = 0;
+ }
+
+ void CheckMusicSuppression() {
+  double savedSound = lastSound, savedNext = nextPeak, savedQuiet = eatQuietUntil, savedRetry = retryAt;
+  // With no meter and no retry delay, a read would open the meter or schedule a retry.
+  ReleaseMeter();
+  nextPeak = eatQuietUntil = retryAt = 0;
+  musicLevel = 0.5;
+  audioFast = 0.8;
+  lastMusicBeat = 10.0;
+  double t = 11.0;
+  for (int i = 0; i < 25; i++, t += .033) {
+   lastSound = t;
+   PollMusic(t);
+   if (meter != null || retryAt != 0 || lastMusicBeat != 10.0)
+    throw new Exception("Audio read or beat during self-audio suppression");
+  }
+  if (musicLevel >= .05 || Math.Abs(musicLevel - .5 * Math.Pow(.86, 25)) > 1e-9)
+   throw new Exception("Suppressed music did not decay");
+  Console.WriteLine("Suppressed level={0:F9} lastBeat={1}", musicLevel, lastMusicBeat);
+  ReleaseMeter();
+  lastMusicBeat = -1;
+  lastSound = savedSound;
+  nextPeak = savedNext;
+  eatQuietUntil = savedQuiet;
+  retryAt = savedRetry;
+ }
+
  void CheckFeatures() {
   IMMDeviceEnumerator probe = null;
   try { probe = (IMMDeviceEnumerator)new MMDeviceEnumerator(); }
@@ -443,11 +556,15 @@ partial class Band {
   forceSleep = false;
   lastInteract = clock.Elapsed.TotalSeconds - 301;
   ReactToPeak(10,.5f);
+  Console.WriteLine("Peak 0.5 power={0:F9} notes={1}", musicBeatPower, activeNotes);
+  if (musicBeatPower >= 1.20 || activeNotes != 1) throw new Exception("Single music note");
   ReactToPeak(10.1,.9f);
   if (activeNotes != 1 || lastMusicBeat != 10 || priorSound != lastSound) throw new Exception("Silent beat");
   foreach (Seat seat in seats) if (seat.last != 10) throw new Exception("Missing strike");
   ReactToPeak(11.0, .07f);
   if (lastMusicBeat != 11.0) throw new Exception("Quiet music beat");
+  CheckMusicDynamics();
+  CheckMusicSuppression();
   sound = false;
   ClearNotes();
   StartPomoFocus(25);

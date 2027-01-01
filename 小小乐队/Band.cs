@@ -15,8 +15,8 @@ using System.Collections.Generic;
 [assembly: AssemblyTitle("小小乐队")]
 [assembly: AssemblyDescription("小小乐队 · 生醒糊远亮虎桌面宠物")]
 [assembly: AssemblyProduct("小小乐队")]
-[assembly: AssemblyVersion("6.36.1.1")]
-[assembly: AssemblyFileVersion("6.36.1.1")]
+[assembly: AssemblyVersion("6.36.1.2")]
+[assembly: AssemblyFileVersion("6.36.1.2")]
 
 partial class Band : Window {
  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -132,7 +132,7 @@ partial class Band : Window {
    if (wide) { Relay(); return; }
    double now = clock.Elapsed.TotalSeconds;
    if (musicReact) PollMusic(now);
-   bool active = curtain!=null || sceneA>=0 || now-fiveAt<.8 || walking || now < dizzyUntil || now < gestureUntil || idleAnimating || (ensembleCount > 1 && AnySeatActive(now)) || armed || dragging || draggingEnsemble || fileHover || eatActive || Math.Abs(peekProgress - PeekTarget) > .005 || moving || cursorNear || activeNotes > 0 || Blinking(now) || (now - lastActiveTime < 1.35) || (now - touched < 0.90);
+   bool active = musicLevel > 0.015 || curtain!=null || sceneA>=0 || now-fiveAt<.8 || walking || now < dizzyUntil || now < gestureUntil || idleAnimating || (ensembleCount > 1 && AnySeatActive(now)) || armed || dragging || draggingEnsemble || fileHover || eatActive || Math.Abs(peekProgress - PeekTarget) > .005 || moving || cursorNear || activeNotes > 0 || Blinking(now) || (now - lastActiveTime < 1.35) || (now - touched < 0.90);
    if (!active && now - lastIdleDraw < 0.05) return;
    lastIdleDraw = now;
    Tick();
@@ -359,7 +359,8 @@ partial class Band : Window {
    // Let the body lean toward the cursor without sliding off its contact edge.
    bool lateral = dockMode == DockMode.PeekLeft || dockMode == DockMode.PeekRight;
    sway.X = lateral ? 0 : gain * teaseBoost * dx * side * .024;
-   sway.Y = lateral || dockMode == DockMode.Free ? gain * (dy * side * .010 - altitude * side * .0045) : 0;
+   double taskLift = dockMode == DockMode.Taskbar ? -Math.Max(0, altitude) * side * .0036 : 0;
+   sway.Y = lateral || dockMode == DockMode.Free ? gain * (dy * side * .010 - altitude * side * .0045) : taskLift;
    double rot = turn.Angle, shift = sway.X, lift = sway.Y;
    CompanionPose(null, time, ref rot, ref shift, ref lift);
    turn.Angle = rot; sway.X = shift; sway.Y = lift;
@@ -394,21 +395,28 @@ partial class Band : Window {
   if (sound) PlayRole(id);
   if (spawnNote) SpawnNote(t);
  }
- void Strike(double t) {
-  if (id == 0) Strum(t);
+ double strikePower = 1.0, singPower = 1.0;
+
+ void Strike(double t, double strength = 1.0) {
+  double p = ClampRange(strength, 0.20, 1.45);
+  strikePower = p;
+  singPower = p;
+  if (id == 0) Strum(t, p);
   else if (id == 2) {
    if (t - bellowsAt >= 0.145) {
+    double amp = 0.36 + 0.64 * Math.Min(1.20, p);
     bellowsDir = -bellowsDir;
-    bellowsTarget = bellowsDir > 0 ? 1.0 : -0.82;
+    bellowsTarget = bellowsDir > 0 ? 1.0 * amp : -0.82 * amp;
     bellowsAt = t;
    }
   } else {
    // Singers keep mic smoothly lowered during continuous typing; mouth pulses with each syllable.
-   singUntil = Math.Max(singUntil, t + 0.48);
+   singUntil = Math.Max(singUntil, t + 0.28 + 0.24 * p);
    if (t - phrase > 0.22) phrase = t;
   }
 
-  heat = Math.Min(1, heat + 0.24);
+  double heatCap = Math.Min(1.0, 0.22 + 0.78 * p);
+  heat = Math.Min(heatCap, heat + 0.08 + 0.20 * p);
   last = t;
   lastActiveTime = t;
   lastInteract = t;
@@ -517,6 +525,10 @@ partial class Band : Window {
  void Tick() {
   idleAnimating = false;
   double t = clock.Elapsed.TotalSeconds, dt = Math.Min(0.08, Math.Max(0.001, t - prev));
+  if (musicLevel > 0.004) {
+   musicPhase += dt * (4.5 + 7.5 * musicLevel);
+   if (musicPhase > Math.PI * 200) musicPhase -= Math.PI * 200;
+  }
   System.Drawing.Point pt;
   GetCursorPos(out pt);
   double sx, sy;
@@ -610,11 +622,12 @@ partial class Band : Window {
 
   beat += dt * (11 + heat * 18);
   double amp = Math.Exp(-4.6 * (t - last));
-  double targetTilt = amp * Math.Sin((t - last) * 18) * 1.5 + heat * 0.75 * Math.Sin(beat);
-  double targetAlt = 1.5 * Math.Sin(BreathTime(t) * 2.1) + amp * 5.2 + heat * 1.4 * Math.Cos(beat);
+  double gLevel = musicReact && !forceSleep ? musicLevel : 0;
+  double targetTilt = amp * Math.Sin((t - last) * 18) * (1.8 * strikePower) + heat * 1.05 * Math.Sin(beat) + gLevel * 3.6 * Math.Sin(musicPhase);
+  double targetAlt = 1.5 * Math.Sin(BreathTime(t) * 2.1) + amp * (6.2 * strikePower) + heat * 1.8 * Math.Cos(beat) + gLevel * 4.5 * Math.Abs(Math.Sin(musicPhase));
   tilt += (targetTilt - tilt) * (1 - Math.Exp(-dt * 20));
   altitude += (targetAlt - altitude) * (1 - Math.Exp(-dt * 18));
-  double targetBounce = amp * 0.9 + heat * 0.25 * Math.Abs(Math.Sin(beat * 0.5));
+  double targetBounce = amp * (1.05 * strikePower) + heat * 0.32 * Math.Abs(Math.Sin(beat * 0.5)) + gLevel * 0.45 * Math.Abs(Math.Sin(musicPhase));
   bounceScale += (targetBounce - bounceScale) * (1 - Math.Exp(-dt * 22));
 
   Render(x, y, dt);
