@@ -87,6 +87,7 @@ private func internalBattery() -> (ac:Bool, low:Bool)? {
     private let monitor = NWPathMonitor()
     private var connected:Bool?, plugged:Bool?
     private var player:Notification.Name?
+    private var lastAnnouncedTrack = ""
     private var nextPaste = 0.0, nextPower = 0.0, nextClock = 0.0, lastPaste = -10.0
     private var change = 0
     private var active = ActiveClock()
@@ -131,8 +132,13 @@ private func internalBattery() -> (ac:Bool, low:Bool)? {
             say(online ? "网络回来啦 ✨" : "咦？好像断网啦 ❓")
         }
     }
+    func resetNowPlaying() {
+        lastAnnouncedTrack = ""
+        if !app.track.isEmpty { app.track = "" }
+    }
     @objc private func playback(_ note:Notification) {
-        guard app.settings.nowPlayingEnabled, let info = note.userInfo,
+        guard app.settings.nowPlayingEnabled else { resetNowPlaying(); return }
+        guard let info = note.userInfo,
               let state = info["Player State"] as? String else { return }
         guard state == "Playing" else {
             if player == note.name { app.track = "" }
@@ -145,7 +151,10 @@ private func internalBattery() -> (ac:Bool, low:Bool)? {
         player = note.name
         if title != app.track {
             app.track = title
-            say(cleanLine("🎵 下一首："+title))
+            if title != lastAnnouncedTrack {
+                say(cleanLine("🎵 正在播放："+title))
+                lastAnnouncedTrack = title
+            }
         }
     }
     private weak var speaker:PetCanvas?

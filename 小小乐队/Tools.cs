@@ -160,14 +160,18 @@ partial class Band {
  bool nowPlayingEnabled=true, mediaBusy, mediaUnavailable;
  readonly ManualResetEventSlim mediaStop=new ManualResetEventSlim();
  int mediaGeneration;
+ int mediaFailures;
  void ToggleMediaPolling() {
   nowPlayingEnabled=!nowPlayingEnabled;
   mediaGeneration++;
+  mediaFailures=0;
   nextMediaPoll=0;
+  lastAnnouncedTrack = "";
   UpdateTrack("","");
  }
  double nextMediaPoll;
  string nowPlayingText="";
+ string lastAnnouncedTrack = "";
  TextBlock trackSubtitle;
  void StartTools() {
   lastToolsTick=pomoClock.Elapsed.TotalSeconds;
@@ -191,9 +195,11 @@ partial class Band {
   if (track==nowPlayingText) return;
   nowPlayingText=track;
   if (trackSubtitle!=null) trackSubtitle.Text=TraySubtitle();
-  if (track.Length>0 && !Sleeping && !dndHidden && !frozen) {
+  if (track.Length>0 && track!=lastAnnouncedTrack && !Sleeping && !dndHidden && !frozen &&
+      !companionBubble.IsHitTestVisible) {
    string brief=ShortTrack(track,26);
-   ShowBubble("🎵 下一首："+brief,4.2,"#F2EEFF","#D0C0F5","#5B3B9E");
+   ShowBubble("🎵 正在播放："+brief,4.2,"#F2EEFF","#D0C0F5","#5B3B9E");
+   lastAnnouncedTrack = track;
   }
  }
  void SimulateTrackChangeForTest(string title,string artist) { UpdateTrack(title,artist); }
@@ -267,10 +273,23 @@ partial class Band {
   if (!mediaStop.IsSet && !Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(new Action(delegate {
    mediaBusy=false;
    if (mediaStop.IsSet || (int)generation!=mediaGeneration || !nowPlayingEnabled) return;
-   mediaUnavailable=unsupported;
-   if (failed) nextMediaPoll=pomoClock.Elapsed.TotalSeconds+8;
-   UpdateTrack(failed || unsupported ? "" : title,artist);
+   HandleMediaPoll(failed,unsupported,title,artist);
   }));
+ }
+
+ void HandleMediaPoll(bool failed,bool unsupported,string title,string artist) {
+  mediaUnavailable=unsupported;
+  if (unsupported) {
+   mediaFailures=0;
+   UpdateTrack("","");
+  } else if (failed) {
+   mediaFailures++;
+   nextMediaPoll=pomoClock.Elapsed.TotalSeconds+8;
+   if (mediaFailures>=3) UpdateTrack("","");
+  } else {
+   mediaFailures=0;
+   UpdateTrack(title,artist);
+  }
  }
 
  sealed class TestMediaOperation {
@@ -351,21 +370,48 @@ partial class Band {
   if (sedentaryAlerted) throw new Exception("Water rearm");
   nowPlayingEnabled=true;
   Wake(true);
+  mediaFailures=2;
   nextMediaPoll=100;
   ToggleMediaPolling();
   ToggleMediaPolling();
-  if (!nowPlayingEnabled || nextMediaPoll!=0) throw new Exception("Media retry reset");
+  if (!nowPlayingEnabled || mediaFailures!=0 || nextMediaPoll!=0) throw new Exception("Media retry reset");
   SimulateTrackChangeForTest("T\rA\nB","X\t"+new string('Y',50));
   if (nowPlayingText.Length!=38 || !nowPlayingText.StartsWith("《T A B》 - X ") || !nowPlayingText.EndsWith("…"))
    throw new Exception("Metadata display");
   SimulateTrackChangeForTest("Title","Artist");
   var song=companionBubble.Child;
   if (nowPlayingText!="《Title》 - Artist" || trackSubtitle.Text!="♪ 《Title》 - Artist" ||
-      ((TextBlock)song).Text!="🎵 下一首：《Title》 - Artist" || companionBubble.IsHitTestVisible)
+      ((TextBlock)song).Text!="🎵 正在播放：《Title》 - Artist" || companionBubble.IsHitTestVisible)
    throw new Exception("Song display");
   SimulateTrackChangeForTest("Title","Artist");
   if (song!=companionBubble.Child) throw new Exception("Song repeated");
+  SimulateTrackChangeForTest("","");
+  if (nowPlayingText!="" || trackSubtitle.Text!="当前值班 · "+names[id] || lastAnnouncedTrack!="《Title》 - Artist")
+   throw new Exception("Song pause");
+  SimulateTrackChangeForTest("Title","Artist");
+  if (nowPlayingText!="《Title》 - Artist" || trackSubtitle.Text!="♪ 《Title》 - Artist" || song!=companionBubble.Child)
+   throw new Exception("Song resume");
+  for (int failure=1;failure<=2;failure++) {
+   HandleMediaPoll(true,false,"","");
+   if (mediaFailures!=failure || nowPlayingText!="《Title》 - Artist" || song!=companionBubble.Child)
+    throw new Exception("Transient media failure");
+  }
+  HandleMediaPoll(true,false,"","");
+  if (nowPlayingText!="" || trackSubtitle.Text!="当前值班 · "+names[id] || lastAnnouncedTrack!="《Title》 - Artist")
+   throw new Exception("Stale media metadata");
+  HandleMediaPoll(false,false,"Title","Artist");
+  if (mediaFailures!=0 || nowPlayingText!="《Title》 - Artist" || trackSubtitle.Text!="♪ 《Title》 - Artist" ||
+      song!=companionBubble.Child) throw new Exception("Media recovery");
+  frozen=true;
   SimulateTrackChangeForTest("星光乐队","小小乐队");
+  if (nowPlayingText!="《星光乐队》 - 小小乐队" || song!=companionBubble.Child || lastAnnouncedTrack!="《Title》 - Artist")
+   throw new Exception("Suppressed song announcement");
+  frozen=false;
+  SimulateTrackChangeForTest("","");
+  SimulateTrackChangeForTest("星光乐队","小小乐队");
+  if (song==companionBubble.Child || lastAnnouncedTrack!=nowPlayingText ||
+      ((TextBlock)companionBubble.Child).Text!="🎵 正在播放：《星光乐队》 - 小小乐队")
+   throw new Exception("Song change");
   var music=CaptureToolBubble();
   var sheet=new DrawingVisual();
   using (var g=sheet.RenderOpen()) {

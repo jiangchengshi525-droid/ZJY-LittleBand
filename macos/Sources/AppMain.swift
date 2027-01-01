@@ -428,7 +428,7 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
                               useAlt:i >= 4,accessory:accessory,mood:moods[i])
         }
         drawPomoBadge("⏰ 喝水休息一下吧    ×",rest:true,in:CGRect(x:555,y:380,width:220,height:32))
-        drawPomoBadge("🎵 下一首：《小小乐队》 - 全员",rest:true,in:CGRect(x:800,y:380,width:280,height:32))
+        drawPomoBadge("🎵 正在播放：《小小乐队》 - 全员",rest:true,in:CGRect(x:800,y:380,width:280,height:32))
         let image = NSBitmapImageRep(cgImage:g.makeImage()!)
         try image.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:"macos_v635_check.png"))
     }

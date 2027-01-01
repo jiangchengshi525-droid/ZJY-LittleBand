@@ -39,7 +39,7 @@ partial class Band {
  }
 
  // Core Audio vtable order. HRESULT failures become COM exceptions.
- [ComImport, Guid("BCDE0395-E52F-4676-80C7-A9203C884644")]
+ [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
  class MMDeviceEnumerator {}
 
  [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -86,7 +86,8 @@ partial class Band {
   IMMDevice dev = null;
   object obj = null;
   try {
-   devices.GetDefaultAudioEndpoint(0, 0, out dev);
+   try { devices.GetDefaultAudioEndpoint(0, 1, out dev); }
+   catch (COMException) { devices.GetDefaultAudioEndpoint(0, 0, out dev); }
    string current;
    dev.GetId(out current);
    if (meter != null && current == endpointId) return;
@@ -137,8 +138,8 @@ partial class Band {
  }
 
  void ReactToPeak(double t, float peak) {
-  if (!forceSleep && peak > .035f && (peak > audioAvg * 1.28 + .018 ||
-      (peak > .12f && t - lastMusicBeat > .34)) && t - lastMusicBeat >= .16)
+  if (!forceSleep && peak > .018f && (peak > audioAvg * 1.25 + .014 ||
+      (peak > .05f && t - lastMusicBeat > .34)) && t - lastMusicBeat >= .16)
    MusicBeat(t);
   audioAvg += .16 * (peak - audioAvg);
  }
@@ -391,6 +392,9 @@ partial class Band {
  }
 
  void CheckFeatures() {
+  IMMDeviceEnumerator probe = null;
+  try { probe = (IMMDeviceEnumerator)new MMDeviceEnumerator(); }
+  finally { ReleaseAudioRef(probe); }
   for (int role = 0; role < 6; role++) {
    if (!AltPerformance(role, 1, 14, 0, 0, 0, 0).IsIdentity ||
        AltPerformance(role, .14, 14, .8, .9, .7, .2).IsIdentity)
@@ -442,6 +446,8 @@ partial class Band {
   ReactToPeak(10.1,.9f);
   if (activeNotes != 1 || lastMusicBeat != 10 || priorSound != lastSound) throw new Exception("Silent beat");
   foreach (Seat seat in seats) if (seat.last != 10) throw new Exception("Missing strike");
+  ReactToPeak(11.0, .07f);
+  if (lastMusicBeat != 11.0) throw new Exception("Quiet music beat");
   sound = false;
   ClearNotes();
   StartPomoFocus(25);

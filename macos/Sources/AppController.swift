@@ -210,7 +210,7 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
     }
     func layout() {
         living.cancel()
-        if !settings.nowPlayingEnabled && !track.isEmpty { track = "" }
+        if !settings.nowPlayingEnabled { companion.resetNowPlaying() }
         let s = settings, count = s.ensembleCount
         let start = s.order.firstIndex(of:s.current)!
         let screen = area(s.point ?? NSEvent.mouseLocation)
