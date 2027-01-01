@@ -193,7 +193,7 @@ final class AssetLibrary {
         for i in 0..<6 {
             let file = pets.first { $0.hasPrefix("0\(i+1)-") && $0.hasSuffix(".png") }!
             load("pet\(i)", "音乐桌宠六人组/"+String(file.dropLast(4)))
-            for (key,dir) in ["petbstar":"盘腿寿星","sitbarbstar":"坐栏寿星","sitbaraltbstar":"坐栏寿星反","petparty":"盘腿派对","sitbarparty":"坐栏派对","sitbaraltparty":"坐栏派对反","petcny":"盘腿围巾","sitbarcny":"坐栏围巾","sitbaraltcny":"坐栏围巾反","petxmas":"盘腿圣诞","sitbar":"坐栏","sitbaralt":"坐栏反","sitbarxmas":"坐栏圣诞","sitbaraltxmas":"坐栏圣诞反","sleep":"打盹","peektop":"顶趴","peekleft":"左趴","peekright":"右趴",
+            for (key,dir) in ["petanimal":"盘腿动物","sitbaranimal":"坐栏动物","sitbaraltanimal":"坐栏动物反","petbstar":"盘腿寿星","sitbarbstar":"坐栏寿星","sitbaraltbstar":"坐栏寿星反","petparty":"盘腿派对","sitbarparty":"坐栏派对","sitbaraltparty":"坐栏派对反","petcny":"盘腿围巾","sitbarcny":"坐栏围巾","sitbaraltcny":"坐栏围巾反","petxmas":"盘腿圣诞","sitbar":"坐栏","sitbaralt":"坐栏反","sitbarxmas":"坐栏圣诞","sitbaraltxmas":"坐栏圣诞反","sleep":"打盹","peektop":"顶趴","peekleft":"左趴","peekright":"右趴",
                               "lift":"拎起","stand":"站姿","side":"侧走","sideb":"侧走B","walk":"接班","look":"回头"] {
                 load(key+String(i),dir+"/\(i)")
             }
@@ -213,13 +213,13 @@ final class AssetLibrary {
         return image
     }
     func verifyAllLoaded() -> Bool {
-        cache.count == 375 && cache.values.allSatisfy { $0.width > 0 && $0.height > 0 }
+        cache.count == 393 && cache.values.allSatisfy { $0.width > 0 && $0.height > 0 }
     }
 }
 
 enum AccessoryMode:Int, Codable, CaseIterable {
-    case auto = 0, none = 1, xmas = 2, cny = 3, party = 4, birthdayStar = 5
-    var label:String { ["自动","无","圣诞","围巾","派对","寿星"][rawValue] }
+    case auto = 0, none = 1, xmas = 2, cny = 3, party = 4, birthdayStar = 5, animal = 6
+    var label:String { ["自动","无","圣诞","围巾","派对","寿星","动物"][rawValue] }
 }
 enum Emote:Int { case none = 0, happy = 1, shy = 2, pout = 3, surprised = 4 }
 

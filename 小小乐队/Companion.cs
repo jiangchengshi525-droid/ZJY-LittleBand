@@ -419,7 +419,7 @@ partial class Band {
 
 
 partial class Band {
- enum AccessoryMode { Auto, None, Xmas, Cny, Party, BirthdayStar = 5 }
+ enum AccessoryMode { Auto, None, Xmas, Cny, Party, BirthdayStar = 5, Animal = 6 }
  AccessoryMode accessoryMode, currentAccessory = AccessoryMode.None;
  static int BirthdayWindowRoleOn(DateTime dt) {
   int role = BirthdayRoleOn(dt);
@@ -512,7 +512,7 @@ partial class Band {
    if (values.Length==6) for (int i=0;i<6;i++)
     if (int.TryParse(values[i],out v) && v>=0) affection[i]=v;
   }
-  accessoryMode=lines.Length>12 && int.TryParse(lines[12],out v) && v>=0 && v<=5 ? (AccessoryMode)v : AccessoryMode.Auto;
+  accessoryMode=lines.Length>12 && int.TryParse(lines[12],out v) && v>=0 && v<=6 ? (AccessoryMode)v : AccessoryMode.Auto;
   sedentaryEnabled=lines.Length<=14 || lines[14]!="0";
   nowPlayingEnabled=lines.Length<=15 || lines[15]!="0";
   walkEnabled=lines.Length<=13 || lines[13]!="0";
@@ -568,14 +568,15 @@ partial class Band {
   var strip=TrayRow(0);
   strip.Width=274;
   strip.Margin=new Thickness(0,6,0,5);
-  string[] labels={"自动","无","圣诞","围巾","派对","寿星"};
+  string[] labels={"自动","无","圣诞","围巾","派对","寿星","动物"};
   foreach (AccessoryMode option in Enum.GetValues(typeof(AccessoryMode))) {
    AccessoryMode choice=option;
    bool selected=accessoryMode==choice;
-   var chip=TrayButton(labels[(int)choice],274.0/6.0,27,delegate {
+   var chip=TrayButton(labels[(int)choice],274.0/7.0,27,delegate {
     accessoryMode=choice; RefreshAccessory(DateTime.Now); Save(); RefreshTrayMenu();
    },selected ? "#7951AF" : "#F3EDF9",selected ? "#FFFFFF" : "#524363",selected ? "#69429F" : "#E9DDF8");
-   chip.ToolTip=new[]{"自动换装","不戴配饰","圣诞帽","新年围巾","生日帽","寿星皇冠（预览）"}[(int)choice];
+   ((TextBlock)chip.Child).FontSize=11;
+   chip.ToolTip=new[]{"自动换装","不戴配饰","圣诞帽","新年围巾","生日帽","寿星皇冠（预览）","动物头套（鲨鱼/猫/恐龙/小鸟/猫头鹰/老虎）"}[(int)choice];
    strip.Children.Add(chip);
   }
   stack.Children.Add(strip);
@@ -718,8 +719,9 @@ partial class Band {
    }
    ensembleCount=2;
    var seen=new HashSet<ImageSource>();
-   foreach(var mode in new[]{AccessoryMode.None,AccessoryMode.Xmas,AccessoryMode.Cny,AccessoryMode.Party,AccessoryMode.BirthdayStar}) {
+   foreach(var mode in new[]{AccessoryMode.None,AccessoryMode.Xmas,AccessoryMode.Cny,AccessoryMode.Party,AccessoryMode.BirthdayStar,AccessoryMode.Animal}) {
     SetAccessory(mode,-1);
+    if(seasonal[(int)mode]!=null) throw new Exception("Premature sprite load " + mode);
     var set=EnsureAccessoryArt(mode);
     if(mode!=AccessoryMode.None)
      for(int i=0;i<6;i++)
@@ -753,7 +755,7 @@ partial class Band {
   int[] xp={0,49,50,119,120,219,220,359,360};
   for (int i=0;i<xp.Length;i++) if (AffectionLevel(xp[i])!=i/2+1) throw new Exception("XP threshold");
   for(int i=0;i<6;i++) affection[i]=10*i;
-  accessoryMode=AccessoryMode.BirthdayStar; walkEnabled=false;
+  accessoryMode=AccessoryMode.Animal; walkEnabled=false;
   Save();
   string[] saved=System.IO.File.ReadAllLines(prefs);
   for (int n=7;n<=11;n++) {
@@ -761,7 +763,7 @@ partial class Band {
    if (!walkEnabled || accessoryMode!=AccessoryMode.Auto || Array.Exists(affection,v=>v!=0)) throw new Exception("Legacy companion prefs");
   }
   ReadCompanionPrefs(saved);
-  if (walkEnabled || saved[12]!="5" || accessoryMode!=AccessoryMode.BirthdayStar || string.Join(",",affection)!="0,10,20,30,40,50") throw new Exception("Companion prefs");
+  if (walkEnabled || saved[12]!="6" || accessoryMode!=AccessoryMode.Animal || string.Join(",",affection)!="0,10,20,30,40,50") throw new Exception("Companion prefs");
   sound=false;
   affection[id]=40;
   FeedSnack(0);
@@ -838,15 +840,15 @@ partial class Band {
   var sheet=new DrawingVisual();
   var original=currentAccessory;
   int originalRole=currentBirthdayRole;
-  var accessories=new[]{AccessoryMode.Xmas,AccessoryMode.Cny,AccessoryMode.Party,AccessoryMode.BirthdayStar};
+  var accessories=new[]{AccessoryMode.Xmas,AccessoryMode.Cny,AccessoryMode.Party,AccessoryMode.BirthdayStar,AccessoryMode.Animal};
   using (var g=sheet.RenderOpen()) {
-   for(int row=0;row<5;row++) {
+   for(int row=0;row<6;row++) {
     double top=row*380;
     g.DrawRectangle(Ink(row==0 ? "#F9EEE7" : "#EEEAF9"),null,new Rect(0,top,1600,380));
     g.DrawRectangle(Ink("#302C43"),null,new Rect(0,top+239,1600,141));
     for(int i=0;i<6;i++) {
      int role=row!=1 ? i : new[]{0,3,4,5,0,2}[i];
-     SetAccessory(row==3 ? AccessoryMode.BirthdayStar : row>=2 ? AccessoryMode.Party : row==0 ? accessories[i/2] : i==4 ? AccessoryMode.Xmas : i==5 ? AccessoryMode.Cny : AccessoryMode.None,row==4 ? 0 : -1);
+     SetAccessory(row==5 ? AccessoryMode.Animal : row==3 ? AccessoryMode.BirthdayStar : row>=2 ? AccessoryMode.Party : row==0 ? accessories[i/2] : i==4 ? AccessoryMode.Xmas : i==5 ? AccessoryMode.Cny : AccessoryMode.None,row==4 ? 0 : -1);
      Emote mood=row==1 && i<4 ? (Emote)(i+1) : Emote.None;
      double x=(i+.5)*1600/6;
      g.PushTransform(new TranslateTransform(x-122,top+239-244*845.0/1024));
@@ -854,7 +856,7 @@ partial class Band {
      if(row>=2) RenderRoleFrame(g,role,true,.15,14,1,1,.92,0);
      else RenderRoleFrame(g,role,true,1,0,0,0,0,0,row==1 && i>=4,0,0,mood);
      g.Pop(); g.Pop();
-     string title=row==3 || (row==4 && i==0) ? "寿星皇冠" : row>=2 ? "派对帽 · 演奏" : row==0 ? names[i] : new[]{"开心","害羞","气鼓鼓","惊讶","反向 · 圣诞帽","反向 · 围巾"}[i];
+     string title=row==5 ? "动物头套" : row==3 || (row==4 && i==0) ? "寿星皇冠" : row>=2 ? "派对帽 · 演奏" : row==0 ? names[i] : new[]{"开心","害羞","气鼓鼓","惊讶","反向 · 圣诞帽","反向 · 围巾"}[i];
      var text=new FormattedText(title,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,
       new Typeface(uiFont,FontStyles.Normal,FontWeights.SemiBold,FontStretches.Normal),16,Ink("#F6E8FA"),1.0);
      g.DrawText(text,new Point(x-text.Width/2,top+345));
@@ -862,7 +864,7 @@ partial class Band {
    }
   }
   SetAccessory(original,originalRole);
-  var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap(1600,1900,96,96,System.Windows.Media.PixelFormats.Pbgra32);
+  var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap(1600,2280,96,96,System.Windows.Media.PixelFormats.Pbgra32);
   bmp.Render(sheet);
   var enc=new System.Windows.Media.Imaging.PngBitmapEncoder();
   enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
@@ -879,7 +881,7 @@ partial class Band {
    for (int row=0; row<modes.Length; row++) {
     SetAccessory(modes[row],-1);
     for (int r=0; r<6; r++) {
-     if (currentAccessory == AccessoryMode.Xmas || currentAccessory == AccessoryMode.Party || currentAccessory == AccessoryMode.BirthdayStar) {
+     if (currentAccessory == AccessoryMode.Xmas || currentAccessory == AccessoryMode.Party || currentAccessory == AccessoryMode.BirthdayStar || currentAccessory == AccessoryMode.Animal) {
       var active = new DrawingVisual();
       using (var g=active.RenderOpen()) RenderRoleFrame(g,r,false,.15,14,1,1,.92,0);
       if (active.ContentBounds.Top > -145*N/1254.0)

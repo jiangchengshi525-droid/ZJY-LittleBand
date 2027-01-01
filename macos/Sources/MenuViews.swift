@@ -88,7 +88,7 @@ private struct Controls:View {
             }.selected(true)
             Divider()
             Picker("配饰",selection:$app.settings.accessoryMode) {
-                ForEach(AccessoryMode.allCases,id:\.self) { mode in Text(mode.label).lineLimit(1).tag(mode) }
+                ForEach(AccessoryMode.allCases,id:\.self) { mode in Text(mode.label).lineLimit(1).minimumScaleFactor(0.85).tag(mode) }
             }.pickerStyle(.segmented).labelsHidden()
             HStack {
                 ForEach(Snack.allCases,id:\.self) { snack in

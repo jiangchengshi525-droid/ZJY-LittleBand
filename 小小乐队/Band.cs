@@ -15,8 +15,8 @@ using System.Collections.Generic;
 [assembly: AssemblyTitle("小小乐队")]
 [assembly: AssemblyDescription("小小乐队 · 生醒糊远亮虎桌面宠物")]
 [assembly: AssemblyProduct("小小乐队")]
-[assembly: AssemblyVersion("6.36.1.2")]
-[assembly: AssemblyFileVersion("6.36.1.2")]
+[assembly: AssemblyVersion("6.37.0.0")]
+[assembly: AssemblyFileVersion("6.37.0.0")]
 
 partial class Band : Window {
  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -1427,7 +1427,7 @@ partial class Band : Window {
    if(mode==DockMode.Taskbar) {
     var savedAccessory=currentAccessory;
     var savedFacing=memberFacing[id];
-    foreach(var modeToTest in new[]{AccessoryMode.None,AccessoryMode.Xmas,AccessoryMode.Cny,AccessoryMode.Party,AccessoryMode.BirthdayStar}) {
+    foreach(var modeToTest in new[]{AccessoryMode.None,AccessoryMode.Xmas,AccessoryMode.Cny,AccessoryMode.Party,AccessoryMode.BirthdayStar,AccessoryMode.Animal}) {
      SetAccessory(modeToTest,currentBirthdayRole);
      memberFacing[id]=savedFacing;
      var set=EnsureAccessoryArt(AccessoryForRole(id));

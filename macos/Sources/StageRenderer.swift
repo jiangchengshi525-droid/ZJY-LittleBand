@@ -73,9 +73,9 @@ extension CGContext {
         scaleBy(x:rect.width/box.width,y:rect.height/box.height)
         let alt = sit && useAlt
         let accessory = effectiveAccessory(for:id,resolved:resolved,birthdayRole:birthdayId)
-        let tallFree = accessory == .xmas || accessory == .party || accessory == .birthdayStar
+        let tallFree = accessory == .xmas || accessory == .party || accessory == .birthdayStar || accessory == .animal
         let baked = tallFree || accessory == .cny
-        let suffix = accessory == .birthdayStar ? "bstar" : accessory == .party ? "party" : accessory == .xmas ? "xmas" : accessory == .cny ? "cny" : ""
+        let suffix = accessory == .animal ? "animal" : accessory == .birthdayStar ? "bstar" : accessory == .party ? "party" : accessory == .xmas ? "xmas" : accessory == .cny ? "cny" : ""
         let key = (alt ? "sitbaralt" : sit ? "sitbar" : "pet") + (sit ? suffix : "") + String(id)
         let tallBox = CGRect(x:0,y:-146,width:1254,height:1400)
         let bodyBox = !sit && tallFree ? tallBox : box

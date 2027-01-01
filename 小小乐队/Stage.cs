@@ -742,7 +742,7 @@ partial class Band {
    var sprite = set==null ? null : set.full[roleId];
    bool baked = sprite != null;
    DrawLivingBackdrop(g,roleId,false,false,false);
-   bool tallFree = baked && (accessory == AccessoryMode.BirthdayStar || accessory == AccessoryMode.Xmas || accessory == AccessoryMode.Party);
+   bool tallFree = baked && (accessory == AccessoryMode.Animal || accessory == AccessoryMode.BirthdayStar || accessory == AccessoryMode.Xmas || accessory == AccessoryMode.Party);
    if(roleId==0) {
     g.DrawImage(sprite ?? full[0], tallFree ? tallFreeBox : box);
     if(strumElapsed<.85) Instrument(g,strumElapsed,strumAngle);
@@ -1050,7 +1050,7 @@ partial class Band {
    }
   }
  }
- readonly SeasonalArt[] seasonal = new SeasonalArt[(int)AccessoryMode.BirthdayStar+1];
+ readonly SeasonalArt[] seasonal = new SeasonalArt[(int)AccessoryMode.Animal + 1];
  SeasonalArt EnsureAccessoryArt(AccessoryMode mode) {
   int key=(int)mode;
   if(seasonal[key]!=null) return seasonal[key];
@@ -1060,6 +1060,7 @@ partial class Band {
    case AccessoryMode.Cny: suffix="cny"; break;
    case AccessoryMode.Party: suffix="party"; break;
    case AccessoryMode.BirthdayStar: suffix="bstar"; break;
+   case AccessoryMode.Animal: suffix="animal"; break;
    default: return null;
   }
   return seasonal[key]=new SeasonalArt(suffix);

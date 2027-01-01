@@ -110,7 +110,7 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
         expect(!isFullscreenWindowRect(screen.insetBy(dx:30,dy:0),screenFrame:screen,visibleFrame:visible),"fs inset false")
 
         stage("assets")
-        expect(AssetLibrary.shared.verifyAllLoaded(),"verifyAllLoaded 375")
+        expect(AssetLibrary.shared.verifyAllLoaded(),"verifyAllLoaded 393")
         let suite = "LittleBand.test."+UUID().uuidString
         let db = UserDefaults(suiteName:suite)!
         defer { db.removePersistentDomain(forName:suite) }
@@ -175,8 +175,9 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
                 for phase in [DailyRoutinePhase.morning,.night] {
                     expect(propPixels(id,row,.off,phase) != plain,"routine prop")
                 }
-                for hat in [AccessoryMode.party,.birthdayStar,.xmas,.cny] {
+                for hat in [AccessoryMode.party,.birthdayStar,.xmas,.cny,.animal] {
                     let bare = propPixels(id,row,.off,.none,hat)
+                    if hat == .animal { expect((bare == plain) == (row == 3),"animal hood only when awake") }
                     let cold = propPixels(id,row,.cold,.none,hat)
                     expect((bare != cold) == (hat == .cny),"earmuff priority")
                 }
@@ -325,9 +326,11 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
         s.autoWeatherEnabled = true; s.manualWeather = .cold
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
+        s.accessoryMode = .animal
         let data = try encoder.encode(s)
         let copy = try JSONDecoder().decode(BandSettings.self,from:data)
         let encoded = try encoder.encode(copy)
+        expect(copy.accessoryMode == .animal && copy.accessoryMode.rawValue == 6,"animal preference")
         expect(encoded == data && copy.unlocked["first_five"] == "2026-01-05","v636 round trip")
     }
 
@@ -412,10 +415,10 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
             g.fill(CGRect(x:20,y:y,width:1560,height:5))
         }
         for id in 0..<6 {
-            for prefix in ["petcny","sitbarcny","sitbaraltcny","petparty","sitbarparty","sitbaraltparty","petbstar","sitbarbstar","sitbaraltbstar"] {
+            for prefix in ["petcny","sitbarcny","sitbaraltcny","petparty","sitbarparty","sitbaraltparty","petbstar","sitbarbstar","sitbaraltbstar","petanimal","sitbaranimal","sitbaraltanimal"] {
                 let image = AssetLibrary.shared[prefix+String(id)]
                 let free = prefix.hasPrefix("pet")
-                expect(image.width == (free ? 1254 : 1024) && image.height == (prefix == "petparty" || prefix == "petbstar" ? 1400 : free ? 1254 : 1280),prefix+String(id))
+                expect(image.width == (free ? 1254 : 1024) && image.height == (prefix == "petparty" || prefix == "petbstar" || prefix == "petanimal" ? 1400 : free ? 1254 : 1280),prefix+String(id))
             }
         }
         let modes:[AccessoryMode] = [.xmas,.cny,.party]

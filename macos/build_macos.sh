@@ -35,8 +35,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>LittleBand</string>
 <key>CFBundleDisplayName</key><string>小小乐队</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>636</string>
-<key>CFBundleShortVersionString</key><string>6.36.1</string>
+<key>CFBundleVersion</key><string>637</string>
+<key>CFBundleShortVersionString</key><string>6.37.0</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
@@ -44,18 +44,18 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
-for dir in 音乐桌宠六人组 盘腿寿星 坐栏寿星 坐栏寿星反 盘腿派对 坐栏派对 坐栏派对反 盘腿圣诞 盘腿围巾 坐栏围巾 坐栏围巾反 坐栏 坐栏反 坐栏圣诞 坐栏圣诞反 打盹 顶趴 左趴 右趴 拎起 站姿 侧走 侧走B 接班 回头 过渡视频帧 走路视频帧 配饰; do
+for dir in 音乐桌宠六人组 盘腿动物 坐栏动物 坐栏动物反 盘腿寿星 坐栏寿星 坐栏寿星反 盘腿派对 坐栏派对 坐栏派对反 盘腿圣诞 盘腿围巾 坐栏围巾 坐栏围巾反 坐栏 坐栏反 坐栏圣诞 坐栏圣诞反 打盹 顶趴 左趴 右趴 拎起 站姿 侧走 侧走B 接班 回头 过渡视频帧 走路视频帧 配饰; do
   while IFS= read -r -d '' file; do
     mkdir -p "$res/Assets/${file%/*}"
     cp -X "$file" "$res/Assets/$file"
   done < <(find "$dir" -type f -name '*.png' -print0)
 done
 count=$(find "$res/Assets" -name '*.png' | wc -l)
-[ "$count" -eq 375 ]
+[ "$count" -eq 393 ]
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
 "$exe" --test
 ln -s /Applications "$work/image/Applications"
-hdiutil create -ov -format UDZO -volname "LittleBand 6.36.1 Beta" -srcfolder "$work/image" LittleBand-macOS-v6.36.1-beta.dmg
+hdiutil create -ov -format UDZO -volname "LittleBand 6.37 Beta" -srcfolder "$work/image" LittleBand-macOS-v6.37-beta.dmg
 if [[ -e macos/build/LittleBand.app ]]; then mv macos/build/LittleBand.app "$work/previous.app"; fi
 mv "$app" macos/build/LittleBand.app
