@@ -3,3 +3,4 @@
 *.yaml text eol=lf
 *.swift text eol=lf
 *.bat text eol=crlf
+scripts/使用说明.txt text eol=crlf

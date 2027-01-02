@@ -369,6 +369,7 @@ partial class Band {
  }
 
  void CelebrateFocus() {
+  if (dndHidden) return;
   Wake(true);
   double t = clock.Elapsed.TotalSeconds;
   if (frozen) CelebrateWhilePaused();

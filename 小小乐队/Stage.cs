@@ -1651,18 +1651,21 @@ partial class Band {
  static readonly Pen smilePen = FacePen("#553333",7), blushPen = FacePen("#EB6D89",5), angerPen = FacePen("#DD413A",8);
  static readonly Geometry smileArc = FrozenGeo("M-17,5 Q0,-17 17,5");
  static readonly Geometry vein = FrozenGeo("M-26,-6 Q-6,-5 -6,-25 M6,-25 Q5,-6 26,-6 M26,6 Q6,5 6,25 M-6,25 Q-5,6 -26,6");
+ static readonly Pen fiveSparkPen = FrozenPen("#FFD700", 17);
+ static readonly Geometry shyHeart = FrozenGeo("M0,26 C-9,17 -34,2 -30,-15 C-27,-30 -9,-30 0,-16 C9,-30 27,-30 30,-15 C34,2 9,17 0,26 Z");
  static readonly Geometry glint = FrozenGeo("M0,-38 Q5,-5 30,0 Q5,5 0,38 Q-5,5 -30,0 Q-5,-5 0,-38 Z");
  static readonly Geometry alert = FrozenGeo("M-13,-50 Q0,-60 13,-50 L6,12 L-6,12 Z M-10,35 A10,10 0 1 0 10,35 A10,10 0 1 0 -10,35 Z");
  static readonly Pen goldEdge = FacePen("#FFDC76",5);
  void DrawExpression(DrawingContext g,int role,EyeOverlay[] eyes,Emote mood,bool alt,bool free) {
   if (mood == Emote.None) return;
   double center = free ? freeCenter[role] : alt ? 1024 - hatPlacement[role,0] + altCorrection[role] : hatPlacement[role,0];
-  for (int i=0;i<2;i++) {
+  bool animal = AccessoryForRole(role)==AccessoryMode.Animal;
+  for (int i=0;!animal && i<2;i++) {
    double sign = i==0 ? -1 : 1;
    EyeOverlay e = eyes.Length==0 ? new EyeOverlay(center + sign*59,free ? 415 : 360,0,0,"#FFDDCE") : eyes[i];
    double x=e.Cx+sign*26, y=e.Cy+38;
    if (mood==Emote.Happy) {
-    if (eyes.Length!=0 && AccessoryForRole(role)!=AccessoryMode.Animal) {
+    if (eyes.Length!=0) {
      g.DrawEllipse(Ink(e.SkinHex),null,new Point(e.Cx,e.Cy),e.Rx+3,e.Ry+3);
      g.PushTransform(new TranslateTransform(e.Cx,e.Cy));
      g.DrawGeometry(null,smilePen,smileArc);
@@ -1676,8 +1679,9 @@ partial class Band {
     g.DrawLine(smilePen,new Point(e.Cx-sign*13,e.Cy-30),new Point(e.Cx+sign*18,e.Cy-44));
    }
   }
-  if (mood==Emote.Shy) return;
+  if (mood==Emote.Shy && !animal) return;
   g.PushTransform(new TranslateTransform(center+(alt ? -1 : 1)*(free ? 345 : 272),free ? 275 : 238));
+  if (mood==Emote.Shy) g.DrawGeometry(Ink("#FF7398"),null,shyHeart);
   if (mood==Emote.Happy) g.DrawGeometry(Ink("#FFBF26"),goldEdge,glint);
   if (mood==Emote.Pout) g.DrawGeometry(null,angerPen,vein);
   if (mood==Emote.Surprised) g.DrawGeometry(Ink("#EF4742"),goldEdge,alert);
@@ -1773,8 +1777,8 @@ partial class Band {
    pId=-1;
    for(int i=0;i<5;i++) {
     double sx=i%2==0?125:edge-125,sy=96+i*121;
-    g.DrawLine(new Pen(Brushes.Gold,17),new Point(sx-38,sy),new Point(sx+38,sy));
-    g.DrawLine(new Pen(Brushes.Gold,17),new Point(sx,sy-42),new Point(sx,sy+42));
+    g.DrawLine(fiveSparkPen,new Point(sx-38,sy),new Point(sx+38,sy));
+    g.DrawLine(fiveSparkPen,new Point(sx,sy-42),new Point(sx,sy+42));
    }
   }
  }

@@ -37,6 +37,12 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
         expect(decoded.facingMode == .smart && decoded.dndAuto && !decoded.musicReact,"legacy v634 defaults")
         expect(decoded.accessoryMode == .auto && decoded.affection == [0,0,0,0,0,0],"legacy v635 accessory/affection")
         expect(decoded.walkEnabled && decoded.sedentaryEnabled && decoded.nowPlayingEnabled,"legacy v635 toggles")
+        let future = Data(#"{"dockMode":"future","accessoryMode":99,"point":"invalid","sound":42,"affection":[1,2,3,4,5,6],"unlocked":{"pat":"2026-01-05"},"order":[2,3,4,5,0,1],"stickyText":"keep me"}"#.utf8)
+        let recovered = try JSONDecoder().decode(BandSettings.self,from:future)
+        expect(recovered.dockMode == .taskbar && recovered.accessoryMode == .auto &&
+               recovered.point == nil && recovered.sound,"invalid fields use defaults")
+        expect(recovered.affection == [1,2,3,4,5,6] && recovered.unlocked == ["pat":"2026-01-05"] &&
+               recovered.order == [2,3,4,5,0,1] && recovered.stickyText == "keep me","preserve valid fields")
         try checkLiving(decoded)
         try checkForms(decoded)
         decoded.accessoryMode = .cny
@@ -130,6 +136,21 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
         for url in roots+[fm.homeDirectoryForCurrentUser,Bundle.main.bundleURL] {
             expect(!canTrashPath(url) && !canTrashBatch([temp,url]),"reject root \(url.path)")
         }
+        let libraryRoot = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library").resolvingSymlinksInPath()
+        for folder in ["Mobile Documents/com~apple~CloudDocs","CloudStorage/OneDrive-Personal"] {
+            let container = libraryRoot.appendingPathComponent(folder)
+            expect(isProtectedPath(container),"protect cloud root \(folder)")
+            expect(!isProtectedPath(container.appendingPathComponent("doc.txt")),"allow cloud file \(folder)")
+        }
+        for item in ["CloudStorage","Preferences/test.plist","Keychains/test","Application Support/test"] {
+            expect(isProtectedPath(libraryRoot.appendingPathComponent(item)),"protect \(item)")
+        }
+        let trashRoot = fm.homeDirectoryForCurrentUser.appendingPathComponent(".Trash").resolvingSymlinksInPath()
+        expect(isProtectedPath(trashRoot.appendingPathComponent("item.txt")),"protect trash item")
+        for dir in ["Library",".Trash"] {
+            let root = fm.homeDirectoryForCurrentUser.appendingPathComponent(dir).resolvingSymlinksInPath()
+            expect(isProtectedPath(root.appendingPathComponent("nested/file.txt")),"protect descendants of \(dir)")
+        }
         let area = CGRect(x:-1300,y:70,width:1200,height:800)
         for mode in DockMode.allCases where mode != .free {
             var p = CGPoint(x:area.midX,y:area.midY)
@@ -150,6 +171,36 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
             }
             expect(hypot(actual.x-p.x,actual.y-p.y)<0.01,"snap drift \(mode)")
         }
+        for mode in DockMode.allCases {
+            for high in [false,true] {
+                let p = CGPoint(x:high ? area.maxX+100 : area.minX-100,y:high ? area.maxY+100 : area.minY-100)
+                let r = predictSnap(p,area,180,force:mode).rect
+                if mode == .taskbar || mode == .peekTop || mode == .free {
+                    let x = high ? area.maxX-r.width/2 : area.minX+r.width/2
+                    expect(abs(r.midX-x) < 0.01,"horizontal clamp \(mode)")
+                }
+                if mode == .peekLeft || mode == .peekRight || mode == .free {
+                    let y = high ? area.maxY-r.height/2 : area.minY+r.height/2
+                    expect(abs(r.midY-y) < 0.01,"vertical clamp \(mode)")
+                }
+            }
+        }
+        let compact = CGRect(x:0,y:0,width:1200,height:600)
+        let side: CGFloat = 360
+        let sample = predictSnap(CGPoint(x:compact.midX,y:compact.midY),compact,side,force:.peekLeft).rect
+        let offsets = ensembleOffsets(count:6, step:side, availableSpan:compact.height, spriteSize:sample.height)
+        let centers = offsets.map { offset -> CGFloat in
+            let p = CGPoint(x:compact.midX,y:compact.midY+offset)
+            return predictSnap(p,compact,side,force:.peekLeft).rect.midY
+        }
+        expect(centers.count == 6,"six left-edge pets")
+        for (i,y) in centers.enumerated() {
+            expect(y >= sample.height/2 && y <= compact.height-sample.height/2,"left-edge center in bounds")
+            if i > 0 { expect(y > centers[i-1],"distinct increasing left-edge centers") }
+        }
+        let tiny = CGRect(x:0,y:0,width:60,height:40)
+        let oversized = predictSnap(.zero,tiny,180,force:.free).rect
+        expect(oversized.midX == tiny.midX && oversized.midY == tiny.midY,"oversized centered")
         stage("stroll_relay")
         let stageCtx = CGContext(data:nil,width:440,height:194,bitsPerComponent:8,bytesPerRow:1760,
                                  space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -157,15 +208,29 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
         let seat = CGRect(x:170,y:90,width:100,height:100)
         expect(AssetLibrary.shared["acc_bstar"].width == 512,"sleep crown asset")
         func propPixels(_ id:Int,_ row:Int,_ weather:WeatherMode,_ phase:DailyRoutinePhase,
-                        _ hat:AccessoryMode = .none,form:RoleForm? = nil,elapsed:CGFloat = 2) -> Data {
+                        _ hat:AccessoryMode = .none,form:RoleForm? = nil,elapsed:CGFloat = 2,mood:Emote = .none) -> Data {
             stageCtx.clear(CGRect(x:0,y:0,width:440,height:194))
             if row == 3 {
                 stageCtx.drawSleep(id,seat,hat,weather:weather,phase:phase)
             } else {
                 stageCtx.renderRoleFrame(id,sit:row != 2,rect:seat,elapsed:elapsed,angle:0,blink:0,
-                                         useAlt:row == 1,accessory:hat,weather:weather,phase:phase,form:form)
+                                         useAlt:row == 1,accessory:hat,mood:mood,weather:weather,phase:phase,form:form)
             }
             return Data(bytes:stageCtx.data!,count:stageCtx.bytesPerRow * stageCtx.height)
+        }
+        // Free pose 0 at this scale has its face near x=218 and side badge near x=246.
+        let neutralAnimal = propPixels(0,2,.off,.none,.animal)
+        for mood in [Emote.happy,.shy,.pout,.surprised] {
+            let expressive = propPixels(0,2,.off,.none,.animal,mood:mood)
+            var badgeChanged = false
+            for y in 0..<stageCtx.height {
+                let row = y*stageCtx.bytesPerRow
+                let face = (row+200*4)..<(row+237*4)
+                let badge = (row+239*4)..<(row+254*4)
+                expect(expressive[face] == neutralAnimal[face],"animal face unchanged \(mood)")
+                if expressive[badge] != neutralAnimal[badge] { badgeChanged = true }
+            }
+            expect(badgeChanged,"animal side badge \(mood)")
         }
         for id in 0..<6 {
             for row in 0..<4 {
@@ -298,6 +363,13 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
     }
 
     @MainActor private static func checkLiving(_ legacy:BandSettings) throws {
+        var retry = WeatherRetry()
+        for delay in [120.0,3600,120,3600] {
+            expect(retry.nextDelay() == delay,"weather retry cycle")
+        }
+        expect(retry.nextDelay() == 120,"weather first request")
+        retry.reset()
+        expect(retry.nextDelay() == 120,"weather success reset")
         stage("pet menu anchors")
         let bounds = CGRect(x:10,y:20,width:200,height:160)
         let anchors:[(DockMode,NSRectEdge)] = [
@@ -348,7 +420,14 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
         expect(s.dueOffWork(date(1080)) && !s.dueOffWork(date(1080,3)) && !s.dueOffWork(date(1079)),"weekday")
         s.lastOffWorkDate = dayKey(date(1080))
         expect(!s.dueOffWork(date(1080)),"once per day")
-        s.offWorkHour = 17; s.offWorkMinute = 20
+        s.setOffWorkTime(date(1080))
+        expect(!s.dueOffWork(date(1080)),"unchanged schedule remains fired")
+        s.setOffWorkTime(date(1081))
+        expect(s.lastOffWorkDate.isEmpty && s.dueOffWork(date(1081)),"minute edit re-arms today")
+        s.lastOffWorkDate = dayKey(date(1081))
+        s.setOffWorkTime(date(1141))
+        expect(s.lastOffWorkDate.isEmpty && s.dueOffWork(date(1141)),"hour edit re-arms today")
+        s.setOffWorkTime(date(1040))
         expect(s.dueOffWork(date(1040,6)),"custom curtain time")
         s.offWorkAutoEnabled = false
         expect(!s.dueOffWork(date(1040,6)),"manual only")
@@ -464,10 +543,11 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
             g.fill(CGRect(x:20,y:y,width:1560,height:5))
         }
         for id in 0..<6 {
-            for prefix in ["petform","sitbarform","sitbaraltform","petcny","sitbarcny","sitbaraltcny","petparty","sitbarparty","sitbaraltparty","petbstar","sitbarbstar","sitbaraltbstar","petanimal","sitbaranimal","sitbaraltanimal"] {
+            for prefix in ["petform","sitbarform","sitbaraltform","petxmas","sitbarxmas","sitbaraltxmas","petcny","sitbarcny","sitbaraltcny","petparty","sitbarparty","sitbaraltparty","petbstar","sitbarbstar","sitbaraltbstar","petanimal","sitbaranimal","sitbaraltanimal"] {
                 let image = AssetLibrary.shared[prefix+String(id)]
                 let free = prefix.hasPrefix("pet")
-                expect(image.width == (free ? 1254 : 1024) && image.height == (prefix == "petparty" || prefix == "petbstar" || prefix == "petanimal" ? 1400 : free ? 1254 : 1280),prefix+String(id))
+                let tall = ["petxmas","petparty","petbstar","petanimal"].contains(prefix)
+                expect(image.width == (free ? 1254 : 1024) && image.height == (tall ? 1400 : free ? 1254 : 1280),prefix+String(id))
             }
         }
         let modes:[AccessoryMode] = [.xmas,.cny,.party]

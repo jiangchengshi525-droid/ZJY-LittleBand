@@ -35,8 +35,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>LittleBand</string>
 <key>CFBundleDisplayName</key><string>小小乐队</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>638</string>
-<key>CFBundleShortVersionString</key><string>6.38.0</string>
+<key>CFBundleVersion</key><string>639</string>
+<key>CFBundleShortVersionString</key><string>6.38.1</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>

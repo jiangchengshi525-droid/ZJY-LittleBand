@@ -115,54 +115,54 @@ struct BandSettings: Codable {
     init() {}
     init(from decoder:Decoder) throws {
         let c = try decoder.container(keyedBy:CodingKeys.self)
-        current = try c.decodeIfPresent(Int.self, forKey:.current) ?? current
-        side = try c.decodeIfPresent(CGFloat.self, forKey:.side) ?? side
-        sound = try c.decodeIfPresent(Bool.self, forKey:.sound) ?? sound
-        order = try c.decodeIfPresent([Int].self, forKey:.order) ?? order
-        dockMode = try c.decodeIfPresent(DockMode.self, forKey:.dockMode) ?? dockMode
-        ensembleCount = try c.decodeIfPresent(Int.self, forKey:.ensembleCount) ?? ensembleCount
+        current = (try? c.decodeIfPresent(Int.self, forKey:.current)) ?? current
+        side = (try? c.decodeIfPresent(CGFloat.self, forKey:.side)) ?? side
+        sound = (try? c.decodeIfPresent(Bool.self, forKey:.sound)) ?? sound
+        order = (try? c.decodeIfPresent([Int].self, forKey:.order)) ?? order
+        dockMode = (try? c.decodeIfPresent(DockMode.self, forKey:.dockMode)) ?? dockMode
+        ensembleCount = (try? c.decodeIfPresent(Int.self, forKey:.ensembleCount)) ?? ensembleCount
         if let forms = try? c.decodeIfPresent([RoleForm].self,forKey:.memberForm), forms.count == 6 {
             memberForm = forms
         }
         if let modes = try? c.decode([FacingMode].self,forKey:.memberFacing), modes.count == 6 {
             memberFacing = modes
         }
-        facingMode = try c.decodeIfPresent(FacingMode.self, forKey:.facingMode) ?? facingMode
-        musicReact = try c.decodeIfPresent(Bool.self, forKey:.musicReact) ?? musicReact
-        dndAuto = try c.decodeIfPresent(Bool.self, forKey:.dndAuto) ?? dndAuto
-        accessoryMode = try c.decodeIfPresent(AccessoryMode.self, forKey:.accessoryMode) ?? .auto
-        if let xp = try c.decodeIfPresent([Int].self, forKey:.affection), xp.count == 6 {
+        facingMode = (try? c.decodeIfPresent(FacingMode.self, forKey:.facingMode)) ?? facingMode
+        musicReact = (try? c.decodeIfPresent(Bool.self, forKey:.musicReact)) ?? musicReact
+        dndAuto = (try? c.decodeIfPresent(Bool.self, forKey:.dndAuto)) ?? dndAuto
+        accessoryMode = (try? c.decodeIfPresent(AccessoryMode.self, forKey:.accessoryMode)) ?? .auto
+        if let xp = try? c.decodeIfPresent([Int].self, forKey:.affection), xp.count == 6 {
             affection = xp.map { min(Int.max-10,max(0,$0)) }
         }
-        walkEnabled = try c.decodeIfPresent(Bool.self, forKey:.walkEnabled) ?? true
-        sedentaryEnabled = try c.decodeIfPresent(Bool.self, forKey:.sedentaryEnabled) ?? true
-        nowPlayingEnabled = try c.decodeIfPresent(Bool.self, forKey:.nowPlayingEnabled) ?? true
-        manualWeather = try c.decodeIfPresent(WeatherMode.self, forKey:.manualWeather) ?? manualWeather
-        autoWeatherEnabled = try c.decodeIfPresent(Bool.self, forKey:.autoWeatherEnabled) ?? autoWeatherEnabled
-        nightSeen = try c.decodeIfPresent(Bool.self, forKey:.nightSeen) ?? nightSeen
-        ensemble6Seen = try c.decodeIfPresent(Bool.self, forKey:.ensemble6Seen) ?? ensemble6Seen
-        stickyFolded = try c.decodeIfPresent(Bool.self, forKey:.stickyFolded) ?? stickyFolded
-        offWorkAutoEnabled = try c.decodeIfPresent(Bool.self, forKey:.offWorkAutoEnabled) ?? offWorkAutoEnabled
-        offWorkHour = try c.decodeIfPresent(Int.self, forKey:.offWorkHour) ?? offWorkHour
-        offWorkMinute = try c.decodeIfPresent(Int.self, forKey:.offWorkMinute) ?? offWorkMinute
-        highFives = try c.decodeIfPresent(Int.self, forKey:.highFives) ?? highFives
-        patsTotal = try c.decodeIfPresent(Int.self, forKey:.patsTotal) ?? patsTotal
-        feedsTotal = try c.decodeIfPresent(Int.self, forKey:.feedsTotal) ?? feedsTotal
-        trashTotal = try c.decodeIfPresent(Int.self, forKey:.trashTotal) ?? trashTotal
-        countdowns = try c.decodeIfPresent(Int.self, forKey:.countdowns) ?? countdowns
-        mishaps = try c.decodeIfPresent(Int.self, forKey:.mishaps) ?? mishaps
-        curtainCalls = try c.decodeIfPresent(Int.self, forKey:.curtainCalls) ?? curtainCalls
-        focusDone = try c.decodeIfPresent(Int.self, forKey:.focusDone) ?? focusDone
-        stickyText = try c.decodeIfPresent(String.self, forKey:.stickyText) ?? stickyText
-        lastWeatherDate = try c.decodeIfPresent(String.self, forKey:.lastWeatherDate) ?? lastWeatherDate
-        lastWeatherSummary = try c.decodeIfPresent(String.self, forKey:.lastWeatherSummary) ?? lastWeatherSummary
-        lastOffWorkDate = try c.decodeIfPresent(String.self, forKey:.lastOffWorkDate) ?? lastOffWorkDate
-        daysSeen = try c.decodeIfPresent([String].self, forKey:.daysSeen) ?? daysSeen
-        unlocked = try c.decodeIfPresent([String:String].self, forKey:.unlocked) ?? unlocked
+        walkEnabled = (try? c.decodeIfPresent(Bool.self, forKey:.walkEnabled)) ?? true
+        sedentaryEnabled = (try? c.decodeIfPresent(Bool.self, forKey:.sedentaryEnabled)) ?? true
+        nowPlayingEnabled = (try? c.decodeIfPresent(Bool.self, forKey:.nowPlayingEnabled)) ?? true
+        manualWeather = (try? c.decodeIfPresent(WeatherMode.self, forKey:.manualWeather)) ?? manualWeather
+        autoWeatherEnabled = (try? c.decodeIfPresent(Bool.self, forKey:.autoWeatherEnabled)) ?? autoWeatherEnabled
+        nightSeen = (try? c.decodeIfPresent(Bool.self, forKey:.nightSeen)) ?? nightSeen
+        ensemble6Seen = (try? c.decodeIfPresent(Bool.self, forKey:.ensemble6Seen)) ?? ensemble6Seen
+        stickyFolded = (try? c.decodeIfPresent(Bool.self, forKey:.stickyFolded)) ?? stickyFolded
+        offWorkAutoEnabled = (try? c.decodeIfPresent(Bool.self, forKey:.offWorkAutoEnabled)) ?? offWorkAutoEnabled
+        offWorkHour = (try? c.decodeIfPresent(Int.self, forKey:.offWorkHour)) ?? offWorkHour
+        offWorkMinute = (try? c.decodeIfPresent(Int.self, forKey:.offWorkMinute)) ?? offWorkMinute
+        highFives = (try? c.decodeIfPresent(Int.self, forKey:.highFives)) ?? highFives
+        patsTotal = (try? c.decodeIfPresent(Int.self, forKey:.patsTotal)) ?? patsTotal
+        feedsTotal = (try? c.decodeIfPresent(Int.self, forKey:.feedsTotal)) ?? feedsTotal
+        trashTotal = (try? c.decodeIfPresent(Int.self, forKey:.trashTotal)) ?? trashTotal
+        countdowns = (try? c.decodeIfPresent(Int.self, forKey:.countdowns)) ?? countdowns
+        mishaps = (try? c.decodeIfPresent(Int.self, forKey:.mishaps)) ?? mishaps
+        curtainCalls = (try? c.decodeIfPresent(Int.self, forKey:.curtainCalls)) ?? curtainCalls
+        focusDone = (try? c.decodeIfPresent(Int.self, forKey:.focusDone)) ?? focusDone
+        stickyText = (try? c.decodeIfPresent(String.self, forKey:.stickyText)) ?? stickyText
+        lastWeatherDate = (try? c.decodeIfPresent(String.self, forKey:.lastWeatherDate)) ?? lastWeatherDate
+        lastWeatherSummary = (try? c.decodeIfPresent(String.self, forKey:.lastWeatherSummary)) ?? lastWeatherSummary
+        lastOffWorkDate = (try? c.decodeIfPresent(String.self, forKey:.lastOffWorkDate)) ?? lastOffWorkDate
+        daysSeen = (try? c.decodeIfPresent([String].self, forKey:.daysSeen)) ?? daysSeen
+        unlocked = (try? c.decodeIfPresent([String:String].self, forKey:.unlocked)) ?? unlocked
         stickyText = cleanNote(stickyText)
         if !(0...23).contains(offWorkHour) { offWorkHour = 18 }
         if !(0...59).contains(offWorkMinute) { offWorkMinute = 0 }
-        point = try c.decodeIfPresent(CGPoint.self, forKey:.point)
+        point = try? c.decodeIfPresent(CGPoint.self, forKey:.point)
     }
 
     func save(_ db: UserDefaults = .standard) {

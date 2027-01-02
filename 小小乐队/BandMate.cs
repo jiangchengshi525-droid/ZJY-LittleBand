@@ -101,7 +101,7 @@ partial class Band {
   return lines.Length >= 8 && int.TryParse(lines[7], out n) ? NormalizeCount(n) : 1;
  }
 
- void SetEnsemble(int count, bool save = true) {
+ void SetEnsemble(int count, bool save = true, double? targetMidX = null) {
   AbortWalk();
   if (wide) return;
   int next = NormalizeCount(count);
@@ -144,18 +144,22 @@ partial class Band {
    for (int i = 0; i < ensembleCount; i++) {
     int r = order[(start + i) % 6];
     seats[i].id = r;
-    if (r != 0 && r != 2) { SingerLayer(r, false); SingerLayer(r, true); }
+    if (r != 0 && r != 2 && AccessoryForRole(r) != AccessoryMode.Animal &&
+        !UseFormArt(r) && !UseAltSit(r, WantRight(r, i, ensembleCount))) {
+     SingerLayer(r, false);
+     SingerLayer(r, true);
+    }
    }
    id = seats[0].id;
    if (tray != null) tray.Text = "小小乐队 · " + names[id];
-   ArrangeEnsemble(true);
+   ArrangeEnsemble(!wasMulti && !targetMidX.HasValue, targetMidX);
    RenderEnsemble(clock.Elapsed.TotalSeconds, 0, double.NaN, double.NaN);
   }
   if (save) Save();
   if (trayMenu != null) RefreshTrayMenu();
  }
 
- void ArrangeEnsemble(bool resetRight = true) {
+ void ArrangeEnsemble(bool resetRight = true, double? targetMidX = null) {
   if (ensembleCount <= 1 || seats.Count == 0) return;
   Rect work = DockWork();
   double wNorm = DockWidth(DockMode.Taskbar) / side;
@@ -166,7 +170,7 @@ partial class Band {
   double padX = side * 0.22;
   double slotStep = Math.Min(side * 0.86, (work.Width - w - padX * 2) / Math.Max(1, ensembleCount - 1));
   double spanW = w + slotStep * (ensembleCount - 1) + padX * 2;
-  double oldRight = Left + Width;
+  double oldMid = Left + Width / 2;
   Width = spanW;
   Height = side * 2;
   Canvas.SetLeft(panel, Width / 2 - 0.74 * side);
@@ -177,7 +181,8 @@ partial class Band {
    Canvas.SetLeft(ensembleArt, 0);
    Canvas.SetTop(ensembleArt, 0);
   }
-  Left = resetRight ? (work.Right - Width) : ClampRange(oldRight - Width, work.Left, work.Right - Width);
+  Left = resetRight && !targetMidX.HasValue ? work.Right - Width :
+   ClampRange((targetMidX ?? oldMid) - Width / 2, work.Left, work.Right - Width);
   Top = work.Bottom - SeatY;
   for (int i = 0; i < seats.Count; i++) seats[i].cx = padX + half + i * slotStep;
   lastActiveTime = clock.Elapsed.TotalSeconds;
@@ -337,7 +342,7 @@ partial class Band {
    for (int i = 0; i < seats.Count; i++) {
     Seat s = seats[i];
     bool alt = UseAltSit(s.id, WantRight(s.id,i,ensembleCount));
-    UpdateIdle(s.idle, s, t, alt);
+    UpdateIdle(s.idle, s, t, alt || UseFormArt(s.id) || AccessoryForRole(s.id) == AccessoryMode.Animal);
     if (dt > 0) {
      s.heat = Math.Max(0, s.heat - dt * 1.25);
      double singTarget = (s.id != 0 && s.id != 2 && t < s.singUntil) ? 1.0 : 0.0;

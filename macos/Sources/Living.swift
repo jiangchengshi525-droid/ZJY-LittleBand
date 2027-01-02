@@ -1,5 +1,17 @@
 import AppKit
 
+struct WeatherRetry {
+    private var weatherRetried: Bool = false
+
+    mutating func nextDelay() -> Double {
+        let isRetry = weatherRetried
+        weatherRetried = !isRetry
+        return isRetry ? 3600 : 120
+    }
+
+    mutating func reset() { weatherRetried = false }
+}
+
 let banter:[Int:(String,String)] = [
     1: ("这回音准了吧？","生，你调弦都调出前奏啦！"),
     2: ("亮，借我看一眼谱～","夹在风箱里了，等我拉开！"),
@@ -43,6 +55,14 @@ func routinePhase(_ date:Date) -> DailyRoutinePhase {
 }
 
 extension BandSettings {
+    mutating func setOffWorkTime(_ date:Date) {
+        let hour = localCalendar.component(.hour,from:date)
+        let minute = localCalendar.component(.minute,from:date)
+        guard hour != offWorkHour || minute != offWorkMinute else { return }
+        offWorkHour = hour
+        offWorkMinute = minute
+        lastOffWorkDate = ""
+    }
     func dueOffWork(_ date:Date) -> Bool {
         let c = localCalendar.dateComponents([.hour,.minute,.weekday],from:date)
         return offWorkAutoEnabled && c.weekday != 1 && c.weekday != 7 &&
@@ -120,6 +140,7 @@ struct HighFiveOffer {
     }
     private var request:Task<Void,Never>?
     private var pending:Forecast?
+    private var weatherRetry = WeatherRetry()
     private var nextWeather = 0.0, nextClock = 0.0
     private(set) var weather:WeatherMode
     private(set) var phase = DailyRoutinePhase.none
@@ -142,7 +163,15 @@ struct HighFiveOffer {
         members.allSatisfy { !$0.sleeping && !$0.hover && !$0.lifting && $0.down == nil && $0.stroll == nil }
     }
 
-    init(_ owner:AppController) { app = owner; weather = owner.settings.manualWeather }
+    private var canStartCurtain:Bool {
+        !app.paused && !app.forceSleep && !app.dndHidden && app.relay == nil && curtain == nil &&
+        members.allSatisfy { !$0.hover && !$0.lifting && $0.down == nil }
+    }
+
+    init(_ owner:AppController) {
+        app = owner
+        weather = owner.settings.autoWeatherEnabled ? .off : owner.settings.manualWeather
+    }
 
     func chooseWeather(_ mode:WeatherMode?) {
         request?.cancel()
@@ -151,15 +180,18 @@ struct HighFiveOffer {
         s.autoWeatherEnabled = mode == nil && !s.autoWeatherEnabled
         if let mode { s.manualWeather = mode }
         app.settings = s
-        weather = s.manualWeather
-        if s.autoWeatherEnabled { fetch(force:true) }
+        weather = s.autoWeatherEnabled ? .off : s.manualWeather
+        if s.autoWeatherEnabled {
+            weatherRetry.reset()
+            fetch(force:true)
+        }
         redraw()
     }
 
     private func redraw() { for pet in members { pet.needsDisplay = true } }
 
     private func fetch(force:Bool) {
-        nextWeather = ProcessInfo.processInfo.systemUptime+3600
+        nextWeather = ProcessInfo.processInfo.systemUptime + weatherRetry.nextDelay()
         request = Task { [weak self] in
             let url = URL(string:"https://wttr.in/?format=j1")!
             let config = URLSessionConfiguration.ephemeral
@@ -171,6 +203,8 @@ struct HighFiveOffer {
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   let forecast = parseWttrJSON(data), !Task.isCancelled,
                   let self, self.app.settings.autoWeatherEnabled else { return }
+            self.weatherRetry.reset()
+            self.nextWeather = ProcessInfo.processInfo.systemUptime + 3600
             self.weather = forecast.mode
             self.redraw()
             let s = self.app.settings
@@ -249,7 +283,7 @@ struct HighFiveOffer {
         }
     }
 
-    func startCurtain() {
+    func startCurtain(automatic:Bool = false) {
         guard curtain == nil, !app.dndHidden, let first = members.first else { return }
         cancel()
         app.paused = false
@@ -263,7 +297,10 @@ struct HighFiveOffer {
         curtainAge = 0
         curtain = window
         window.orderFrontRegardless()
-        app.progress { $0.lastOffWorkDate = dayKey(Date()); $0.curtainCalls += 1 }
+        app.progress {
+            if automatic { $0.lastOffWorkDate = dayKey(Date()) }
+            $0.curtainCalls += 1
+        }
         app.synth.play(7)
     }
 
@@ -284,16 +321,16 @@ struct HighFiveOffer {
             if current != phase { phase = current; redraw() }
             let s = app.settings
             if s.autoWeatherEnabled && now >= nextWeather { fetch(force:false) }
-            if available && s.dueOffWork(date) { startCurtain(); return }
             let day = dayKey(date)
-            if available && (!s.daysSeen.contains(day) || (!s.nightSeen && phase == .night) ||
-                             (!s.ensemble6Seen && members.count == 6)) {
+            if !s.daysSeen.contains(day) || (!s.nightSeen && phase == .night) ||
+                (!s.ensemble6Seen && members.count == 6) {
                 app.progress {
                     if !$0.daysSeen.contains(day) { $0.daysSeen = Array(($0.daysSeen+[day]).suffix(30)) }
                     if phase == .night { $0.nightSeen = true }
                     if members.count == 6 { $0.ensemble6Seen = true }
                 }
             }
+            if canStartCurtain && s.dueOffWork(date) { startCurtain(automatic:true); return }
         }
         guard available else { cancel(); return }
         let t = app.time

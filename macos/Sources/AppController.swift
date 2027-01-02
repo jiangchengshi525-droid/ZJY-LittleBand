@@ -18,6 +18,10 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
             if !CommandLine.arguments.contains("--test") { settings.save() }
             if settings.sound != oldValue.sound { synth.enabled = settings.sound }
             let s = settings
+            if s.accessoryMode != oldValue.accessoryMode {
+                companion.refreshAccessory()
+                for pet in pets.prefix(s.ensembleCount) { pet.needsDisplay = true }
+            }
             if s.current != oldValue.current || s.order != oldValue.order ||
                 s.ensembleCount != oldValue.ensembleCount || s.side != oldValue.side ||
                 s.dockMode != oldValue.dockMode || s.point != oldValue.point ||
@@ -35,6 +39,7 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
     @Published var reminders = ReminderQueue()
     private var reminderPanel:NSPanel?
     func showReminders() {
+        reminderHiddenForDND = false
         pop.performClose(nil)
         if reminderPanel == nil {
             let panel = NSPanel(contentRect:.zero,styleMask:[.titled,.closable],backing:.buffered,defer:false)
@@ -83,13 +88,20 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
     private(set) var pairSeat:Int?
     private(set) var interactionStart:CGFloat = -10
     var pets = [PetCanvas]()
-    var relay:(target:Int,start:CGFloat)?
+    @Published var relay:(target:Int,start:CGFloat)? = nil
     var time:CGFloat = 0, cheer:CGFloat = -10
     private var last = ProcessInfo.processInfo.systemUptime
     private var turn = 0
     private var lastKeyPulse: CGFloat = -10
     private var timer:Timer?, monitors = [Any]()
     private var listening = false
+    func requestKeyboardAccess() {
+        _ = CGRequestListenEventAccess()
+        refreshKeyboardAccess()
+        if !permission {
+            NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
+        }
+    }
     private func refreshKeyboardAccess() {
         permission = CGPreflightListenEventAccess()
         guard permission && !listening else { return }
@@ -102,7 +114,9 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
     }
     private var status:NSStatusItem!
     private let pop = NSPopover()
+    private weak var menuPet:PetCanvas?
     private var chooser:NSPanel?
+    private var chooserHiddenForDND = false, reminderHiddenForDND = false
     private var overrides = [Int:(CGPoint,DockMode)]()
 
     func applicationDidFinishLaunching(_ notification:Notification) {
@@ -153,7 +167,8 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
         refreshKeyboardAccess()
         autostart = (SMAppService.mainApp.status == .enabled)
         chooser?.orderOut(nil)
-        if pop.isShown { pop.performClose(nil) }
+        pop.close()
+        menuPet = pet
         let (rect, edge) = AppController.menuAnchor(mode:pet.mode, bounds:pet.bounds, padding:pet.padding)
         if #available(macOS 14, *) { NSApp.activate() }
         else { NSApp.activate(ignoringOtherApps:true) }
@@ -162,21 +177,32 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
     @objc private func toggle() {
         refreshKeyboardAccess()
         autostart = (SMAppService.mainApp.status == .enabled)
-        if pop.isShown { pop.performClose(nil) }
-        else if let button = status.button { pop.show(relativeTo:button.bounds,of:button,preferredEdge:.minY) }
+        if pop.isShown { pop.close(); menuPet = nil }
+        else if let button = status.button {
+            if #available(macOS 14, *) { NSApp.activate() }
+            else { NSApp.activate(ignoringOtherApps:true) }
+            menuPet = nil
+            pop.show(relativeTo:button.bounds,of:button,preferredEdge:.minY)
+        }
     }
     func toggleAutostart(_ on:Bool) {
         do {
             if on { try SMAppService.mainApp.register() }
             else { try SMAppService.mainApp.unregister() }
-        } catch { }
-        autostart = (SMAppService.mainApp.status == .enabled)
+        } catch {
+            companion.say(on ? "开启登录启动失败，请检查登录项设置" : "关闭登录启动失败，请检查登录项设置")
+        }
+        let status = SMAppService.mainApp.status
+        autostart = status == .enabled
+        if status == .requiresApproval { companion.say("请在系统设置的「登录项」中允许启动") }
     }
     func toggleSleep() {
         forceSleep.toggle()
+        for pet in pets.prefix(settings.ensembleCount) { pet.needsDisplay = true }
         if !forceSleep { for pet in pets { pet.lastInteract = time } }
     }
     func choose() {
+        chooserHiddenForDND = false
         if chooser == nil {
             let panel = NSPanel(contentRect:.zero,styleMask:[.titled,.closable],backing:.buffered,defer:false)
             panel.title = "小小乐队"; panel.isReleasedWhenClosed = false; panel.level = .popUpMenu
@@ -188,7 +214,8 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
         chooser?.makeKeyAndOrderFront(nil)
     }
     func area(_ p:CGPoint) -> CGRect {
-        (NSScreen.screens.first { $0.frame.contains(p) } ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        (NSScreen.screens.first { $0.frame.contains(p) } ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? CGRect(x:0,y:0,width:1280,height:800)
     }
     func resize(_ delta:CGFloat) { settings.side = min(360,max(100,settings.side+delta)) }
     func align(_ mode:DockMode = .taskbar,_ count:Int? = nil) {
@@ -212,11 +239,25 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
         living.cancel()
         if !settings.nowPlayingEnabled { companion.resetNowPlaying() }
         let s = settings, count = s.ensembleCount
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else {
+            pop.close()
+            menuPet = nil
+            preview.orderOut(nil)
+            return
+        }
+        if pop.isShown, let anchor = menuPet,
+           !anchor.panel.isVisible || !pets.prefix(count).contains(where:{ $0 === anchor }) {
+            pop.close()
+            menuPet = nil
+        }
         let start = s.order.firstIndex(of:s.current)!
         let screen = area(s.point ?? NSEvent.mouseLocation)
-        let gap = min(s.side,screen.width/CGFloat(count))
+        let sample = predictSnap(CGPoint(x:screen.midX,y:screen.midY),screen,s.side,force:s.dockMode).rect
+        let xOffsets = ensembleOffsets(count:count, step:s.side, availableSpan:screen.width, spriteSize:sample.width)
+        let yOffsets = ensembleOffsets(count:count, step:s.side, availableSpan:screen.height, spriteSize:sample.height)
         for (i,pet) in pets.enumerated() {
-            pet.cancelWalk()
+            pet.cancelWalk(commit:false)
             guard i < count else { pet.panel.orderOut(nil); continue }
             let role = s.order[(start+i)%6]
             if pet.id != role {
@@ -225,23 +266,43 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
                 pet.fiveAt = -10
                 pet.fed = -10
                 pet.dizzyEnd = -10
+                pet.notes.removeAll()
+                pet.eat = -10
+                pet.confetti = -10
+                pet.flash = -10
+                pet.lean = -10
+                pet.shake = -10
+                pet.pouted = false
+                pet.lastInteract = time
                 pet.circles = Circles()
             }
             pet.id = role
             pet.form = settings.memberForm[role]
-            var p = CGPoint(x:screen.midX+gap*(CGFloat(i)-CGFloat(count-1)/2),y:screen.midY)
+            var p = CGPoint(x:screen.midX+xOffsets[i], y:screen.midY)
             if count == 1, let saved = s.point, NSScreen.screens.contains(where:{ $0.frame.contains(saved) }) { p = saved }
             var mode = s.dockMode
             if mode == .peekLeft || mode == .peekRight {
-                if count > 1 { p.y += min(s.side,screen.height/CGFloat(count))*(CGFloat(i)-CGFloat(count-1)/2) }
+                if count > 1 { p.y += yOffsets[i] }
             }
-            if let custom = overrides[pet.id] { (p,mode) = custom }
-            let landing = predictSnap(p,area(p),s.side,force:mode)
+            if let custom = overrides[pet.id] {
+                if screens.contains(where:{ $0.frame.contains(custom.0) }) { (p,mode) = custom }
+                else { overrides[pet.id] = nil }
+            }
+            if pop.isShown, menuPet === pet, pet.mode != mode {
+                pop.close()
+                menuPet = nil
+            }
+            let frame = area(p)
+            let landing = predictSnap(p,frame,s.side,force:mode)
+            var landingRect = landing.rect
+            if relay != nil && mode == .peekTop {
+                landingRect.origin.y = max(frame.minY,min(landingRect.origin.y,frame.maxY-1.65*s.side))
+            }
             pet.seatIndex = i
             pet.mode = mode
-            pet.useAlt = alternate(pet, at:landing.rect)
+            pet.useAlt = alternate(pet, at:landingRect)
             pet.padding = relay == nil ? max(88,s.side*0.48):s.side*2.1
-            pet.panel.place(landing.rect,padding:pet.padding)
+            pet.panel.place(landingRect,padding:pet.padding)
             pet.panel.alphaValue = dndHidden ? 0:1
             pet.panel.ignoresMouseEvents = dndHidden || pass
             pet.panel.orderFrontRegardless(); pet.needsDisplay = !dndHidden
@@ -282,13 +343,13 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
             s.order[(s.order.firstIndex(of:s.current)!+1)%6]
         if s.ensembleCount == 6 { cheer = time }
         else if s.ensembleCount > 1 { pick(nextID) }
-        else { relay = (nextID,time); layout() }
+        else { paused = false; relay = (nextID,time); layout() }
     }
     private func pulse() {
         living.cancel()
         guard !paused, !dndHidden, relay == nil else { return }
         guard time - lastKeyPulse > 0.045 else { return }
-        pets.first?.cancelWalk()
+        pets.first?.cancelWalk(commit:true)
         lastKeyPulse = time
         let count = settings.ensembleCount
         let solo = pets[turn % count]
@@ -370,7 +431,18 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
         let hidden = settings.dndAuto && fullscreen()
         guard hidden != dndHidden else { return }
         dndHidden = hidden
-        if hidden { pets.first?.cancelWalk() }
+        if hidden {
+            pets.first?.cancelWalk()
+            chooserHiddenForDND = chooser?.isVisible == true
+            reminderHiddenForDND = reminderPanel?.isVisible == true
+            if chooserHiddenForDND { chooser?.orderOut(nil) }
+            if reminderHiddenForDND { reminderPanel?.orderOut(nil) }
+        } else {
+            if chooserHiddenForDND { chooser?.orderFront(nil) }
+            if reminderHiddenForDND { reminderPanel?.orderFront(nil) }
+            chooserHiddenForDND = false
+            reminderHiddenForDND = false
+        }
         if hidden && pets.contains(where:{ $0.lifting || $0.down != nil || $0.hover }) {
             preview.orderOut(nil)
             for pet in pets {
@@ -403,7 +475,7 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
         if now >= nextPulse {
             nextPulse = now + Double.random(in:0.24...0.38)
             for pet in pets.prefix(settings.ensembleCount) {
-                if pet.stroll != nil { pet.cancelWalk() }
+                if pet.stroll != nil { pet.cancelWalk(commit:true) }
                 pet.beat = time
                 pet.direction *= -1
                 pet.lastInteract = time
@@ -461,7 +533,8 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
         for pet in pets.prefix(settings.ensembleCount) {
             pet.updateDrag(dt)
             let canWalk = !living.busy && settings.walkEnabled && settings.ensembleCount == 1 && !paused &&
-                relay == nil && !pop.isShown && chooser?.isKeyWindow != true && reminderPanel?.isKeyWindow != true
+                relay == nil && !pop.isShown && chooser?.isKeyWindow != true && reminderPanel?.isKeyWindow != true &&
+                !utility.editorIsKey && companion.accessory != .animal
             pet.updateCompanion(now,allowWalk:canWalk)
             pet.updateIdle()
             let hit = pet.interactionRect.contains(NSEvent.mouseLocation)

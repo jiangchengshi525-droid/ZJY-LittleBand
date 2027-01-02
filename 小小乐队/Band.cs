@@ -15,8 +15,8 @@ using System.Collections.Generic;
 [assembly: AssemblyTitle("小小乐队")]
 [assembly: AssemblyDescription("小小乐队 · 生醒糊远亮虎桌面宠物")]
 [assembly: AssemblyProduct("小小乐队")]
-[assembly: AssemblyVersion("6.38.0.0")]
-[assembly: AssemblyFileVersion("6.38.0.0")]
+[assembly: AssemblyVersion("6.38.1.0")]
+[assembly: AssemblyFileVersion("6.38.1.0")]
 
 partial class Band : Window {
  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -265,6 +265,8 @@ partial class Band : Window {
  }
 
  void LoadPet(int r) {
+  strumAt = phrase = singUntil = bellowsAt = -5;
+  singEnv = bellowsPos = bellowsTarget = 0;
   activeEmote = Emote.None;
   id = r;
   if (full[r] == null) full[r] = ReadArt("pet" + r, 560);
@@ -600,7 +602,8 @@ partial class Band : Window {
   }
   heat = Math.Max(0, heat - dt * 1.25);
 
-  UpdateIdle(soloIdle, null, t, LiveSit && UseAltSit(id, WantRight(id,0,1)));
+  UpdateIdle(soloIdle, null, t, (LiveSit && UseAltSit(id, WantRight(id,0,1))) ||
+   UseFormArt(id) || AccessoryForRole(id) == AccessoryMode.Animal);
   // Smooth continuous singing mic-lower & accordion bellows envelopes
   double singTarget = (id != 0 && id != 2 && t < singUntil) ? 1.0 : 0.0;
   double singRate = singTarget > singEnv ? 14.0 : 6.2;
@@ -1173,7 +1176,6 @@ partial class Band : Window {
 
   BindMouse();
   Closed += delegate {
-   CloseUtilities();
    HidePreview();
    if(preview!=null) { preview.Close(); preview=null; }
    if (zGuard != null) zGuard.Stop();
@@ -1183,6 +1185,7 @@ partial class Band : Window {
    }
    if (clipboardRegistered) RemoveClipboardFormatListener(hwnd);
    hwnd = IntPtr.Zero;
+   CloseUtilities();
    if (trayMenu != null) trayMenu.Close();
    if (chooser != null) chooser.Close();
    if (fgHook != IntPtr.Zero) {
@@ -1242,6 +1245,8 @@ partial class Band : Window {
   Load636();
   Setup();
   int restore=1;
+  bool hasSavedPosition=false;
+  double savedMidX=0;
   try {
    if (File.Exists(prefs)) {
     string[] lines = File.ReadAllLines(prefs);
@@ -1255,6 +1260,8 @@ partial class Band : Window {
      if (r >= 0 && r < 6) {
       id = r;
       ResizePet(sz);
+      savedMidX = px + side * 0.74;
+      hasSavedPosition = true;
       Left = px - side * 1.46;
       Top = py - side * 0.65;
       int mode;
@@ -1304,7 +1311,7 @@ partial class Band : Window {
    if (!registered) tray.ShowBalloonTip(4000, "小小乐队", "键盘联动不可用，仍可点击角色演奏。", Forms.ToolTipIcon.Warning);
   };
   BeginFrames();
-  Loaded += delegate { if(restore>1) SetEnsemble(restore,false); };
+  Loaded += delegate { if(restore>1) SetEnsemble(restore,false,hasSavedPosition ? (double?)savedMidX : null); };
  }
 
  void CheckDock() {
@@ -1620,13 +1627,14 @@ partial class Band : Window {
   CheckTools(trayShot);
   CheckLiving();
   CheckDualForms();
+  CheckWindowsFixes();
  }
 
  [STAThread] static int Main(string[] args) {
   SetProcessDPIAware();
   try {
    if (args.Length > 0 && args[0] == "--test") { new Band(true).Test(); return 0; }
-   if (args.Length > 0 && args[0] == "--profile") { measuring = true; report = args[1]; new Application().Run(new Band(false)); return 0; }
+   if (args.Length > 0 && args[0] == "--profile") { if (args.Length < 2) return 1; measuring = true; report = args[1]; new Application().Run(new Band(false)); return 0; }
    bool first;
    using (var guard = new System.Threading.Mutex(true, "Local\\LittleBandDesktop2026", out first)) {
     if (first) new Application().Run(new Band(false));

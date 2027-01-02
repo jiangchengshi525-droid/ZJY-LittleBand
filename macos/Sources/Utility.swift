@@ -63,6 +63,7 @@ enum UtilityPage:String { case timer = "倒计时", note = "便利贴", badges =
     var editorIsKey:Bool { editor?.isKeyWindow == true }
     private let pill = PetWindow(), paper = PetWindow()
     private let toast = TimerBadge(frame:.zero)
+    private var activeToast:String?
     private var toastEnd = 0.0
     private var alerts = [String]()
     var awards = [String]()
@@ -106,6 +107,7 @@ enum UtilityPage:String { case timer = "倒计时", note = "便利贴", badges =
             editorHiddenForDND = false
             editor?.orderFront(nil)
         }
+        if now >= toastEnd && awards.isEmpty { activeToast = nil }
         guard !app.dndHidden, let pet = app.pets.prefix(app.settings.ensembleCount).last,
               let screen = pet.panel.screen else {
             for panel in [pill,paper] where panel.isVisible { panel.orderOut(nil) }
@@ -119,12 +121,13 @@ enum UtilityPage:String { case timer = "倒计时", note = "便利贴", badges =
             app.synth.play(8)
             app.companion.showTimedAlert(alerts.removeFirst(),now:now)
         }
-        if now >= toastEnd {
-            if !awards.isEmpty {
-                toastEnd = now+3
-                toast.show("🏅 解锁成就 · "+awards.removeFirst(),rest:true,above:pet,offset:80)
-            } else { toast.hide() }
+        if now >= toastEnd && !awards.isEmpty {
+            toastEnd = now+3
+            activeToast = "🏅 解锁成就 · "+awards.removeFirst()
         }
+        if now < toastEnd, let msg = activeToast {
+            toast.show(msg,rest:true,above:pet,offset:80)
+        } else { toast.hide() }
         if timer == nil && app.settings.stickyText.isEmpty {
             if pill.isVisible { pill.orderOut(nil) }
             if paper.isVisible { paper.orderOut(nil) }
@@ -213,8 +216,7 @@ private final class FloatingCard:NSView {
                                second:0,of:Date()) ?? Date()
         },set:{ date in
             var s = app.settings
-            s.offWorkHour = localCalendar.component(.hour,from:date)
-            s.offWorkMinute = localCalendar.component(.minute,from:date)
+            s.setOffWorkTime(date)
             app.settings = s
         })
     }

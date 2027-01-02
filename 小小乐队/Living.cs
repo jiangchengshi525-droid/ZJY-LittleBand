@@ -171,6 +171,7 @@ partial class Band {
  WeatherMode manualWeather=WeatherMode.Off,activeWeather=WeatherMode.Off;
  string lastWeatherSummary="",lastWeatherDate="",pendingWeather="";
  double nextWeather;
+ bool weatherRetried;
  int weatherGeneration;
  const int WeatherByteLimit=128*1024;
  static string ReadWeather(Stream stream) {
@@ -205,9 +206,18 @@ partial class Band {
    WeatherMode.Rain:value<=10?WeatherMode.Cold:value>=29?WeatherMode.Hot:WeatherMode.Off;
   return true;
  }
- void RedrawProps() { pId=-1; art.InvalidateVisual(); }
- void FetchWeather(bool force) {
+ void RedrawProps() { RefreshFacingVisuals(); }
+ double NextWeatherDelay() {
+  bool isRetry = weatherRetried;
+  weatherRetried = !isRetry;
+  return isRetry ? 3600 : 120;
+ }
+ void WeatherSucceeded() {
+  weatherRetried=false;
   nextWeather=pomoClock.Elapsed.TotalSeconds+3600;
+ }
+ void FetchWeather(bool force) {
+  nextWeather = pomoClock.Elapsed.TotalSeconds + NextWeatherDelay();
   int generation=++weatherGeneration;
   System.Threading.ThreadPool.QueueUserWorkItem(delegate {
    try {
@@ -216,11 +226,12 @@ partial class Band {
     request.Timeout=request.ReadWriteTimeout=6000;
     request.AllowAutoRedirect=false;
     WeatherMode mode; int c; string desc;
-    using(var response=request.GetResponse())
+    using(var response=(HttpWebResponse)request.GetResponse())
     using(var stream=response.GetResponseStream())
-     if(!ParseWttrJson(ReadWeather(stream),out mode,out c,out desc)) return;
+     if(response.StatusCode!=HttpStatusCode.OK || !ParseWttrJson(ReadWeather(stream),out mode,out c,out desc)) return;
     Dispatcher.BeginInvoke((Action)delegate {
      if(!autoWeatherEnabled || generation!=weatherGeneration || hwnd==IntPtr.Zero) return;
+     WeatherSucceeded();
      activeWeather=mode; RedrawProps();
      string summary=CleanWeather(mode+" "+desc);
      if(force || lastWeatherDate!=DayKey(DateTime.Now) || summary!=lastWeatherSummary) {
@@ -237,7 +248,12 @@ partial class Band {
   weatherGeneration++; pendingWeather="";
   autoWeatherEnabled=index==4 && !autoWeatherEnabled;
   if(index<4) manualWeather=(WeatherMode)index;
-  if(autoWeatherEnabled) FetchWeather(true);
+  if(autoWeatherEnabled) {
+   weatherRetried=false;
+   activeWeather=WeatherMode.Off;
+   RedrawProps();
+   FetchWeather(true);
+  }
   else { activeWeather=manualWeather; RedrawProps(); }
   Save636(); RefreshTrayMenu();
  }
@@ -253,8 +269,8 @@ partial class Band {
   Routine phase=Phase(d);
   if(phase!=routine) { routine=phase; RedrawProps(); }
   if(autoWeatherEnabled && now>=nextWeather) FetchWeather(false);
-  if(DueOffWork(d) && !Sleeping && !forceSleep && !dragging && !draggingEnsemble && !armed && !wide && !frozen) {
-   StartCurtain(); return;
+  if(DueOffWork(d) && !forceSleep && !dragging && !draggingEnsemble && !armed && !wide && !frozen) {
+   StartCurtain(true); return;
   }
   if(!Available) { CancelScene(); return; }
   if(today636!=DayKey(d) || (!nightSeen && phase==Routine.Night)) {
@@ -283,7 +299,7 @@ partial class Band {
  }
 
  CurtainWindow curtain;
- void StartCurtain() {
+ void StartCurtain(bool automatic=false) {
   if(curtain!=null || dndHidden) return;
   CancelScene();
   if(frozen) Pause();
@@ -291,7 +307,7 @@ partial class Band {
   curtain=new CurtainWindow(DockWork());
   curtain.Closed+=delegate { curtain=null; };
   curtain.Show();
-  lastOffWorkDate=DayKey(DateTime.Now);
+  if(automatic) lastOffWorkDate=DayKey(DateTime.Now);
   curtainCalls++; Progress636();
   if(sound) PlayRole(8);
  }

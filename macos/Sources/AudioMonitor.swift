@@ -13,5 +13,5 @@ func isSystemAudioPlaying() -> Bool {
     }
     guard let device = property(AudioObjectID(kAudioObjectSystemObject),kAudioHardwarePropertyDefaultOutputDevice),
           device != kAudioObjectUnknown else { return false }
-    return property(device,kAudioDevicePropertyDeviceIsRunningSomewhere) == 1
+    return (property(device,kAudioDevicePropertyDeviceIsRunningSomewhere) ?? 0) != 0
 }

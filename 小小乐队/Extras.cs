@@ -48,7 +48,7 @@ partial class Band {
  void RefreshBoard(bool edit, int selected = -1) {
   editingOrder = edit;
   swapSlot = selected;
-  chooser.Content = Board();
+  LayoutPicker();
  }
 
  Border MoveChip(int slot, int delta) {
@@ -132,8 +132,8 @@ partial class Band {
    var row = new WrapPanel { Width = 342, Margin = new Thickness(0, 10, 0, 0) };
    row.Children.Add(Chip("－", 42, () => ResizePet(side - 20)));
    row.Children.Add(Chip("＋", 42, () => ResizePet(side + 20)));
-   row.Children.Add(Chip(sound ? "关闭声音" : "开启声音", 82, () => { sound = !sound; chooser.Content = Board(); Save(); if (sound) Play(); }));
-   row.Children.Add(Chip(frozen ? "继续" : "暂停", 64, () => { Pause(); chooser.Content = Board(); }));
+   row.Children.Add(Chip(sound ? "关闭声音" : "开启声音", 82, () => { sound = !sound; LayoutPicker(); Save(); if (sound) Play(); }));
+   row.Children.Add(Chip(frozen ? "继续" : "暂停", 64, () => { Pause(); LayoutPicker(); }));
    row.Children.Add(Chip("更多…", 80, ShowTrayMenu));
    stack.Children.Add(row);
    var docks = new WrapPanel { Width = 342 };
@@ -141,7 +141,7 @@ partial class Band {
    var titles = new[] { "坐任务栏", "顶缘露头", "左缘露头", "右缘露头" };
    for (int i = 0; i < modes.Length; i++) {
     DockMode mode = modes[i];
-    var chip = Chip(titles[i], 79, () => { ToggleDock(mode); chooser.Content = Board(); });
+    var chip = Chip(titles[i], 79, () => { ToggleDock(mode); LayoutPicker(); });
     if (mode == dockMode) {
      chip.Background = Ink("#E4D6FF");
      ((TextBlock)chip.Child).Foreground = Ink("#7644BF");
@@ -165,6 +165,26 @@ partial class Band {
 
  void Pick(int r) { if (chooser != null) chooser.Close(); Switch(r); }
 
+ static double MenuScale(Size size, Rect work) {
+  return Math.Min(1, Math.Min((work.Width - 12) / size.Width, (work.Height - 12) / size.Height));
+ }
+ static Point PlacePicker(double cx, double cy, double w, double h, Rect work) {
+  return new Point(ClampRange(cx - w / 2, work.Left + 6, work.Right - w - 6),
+   ClampRange(cy - h, work.Top + 6, work.Bottom - h - 6));
+ }
+ void LayoutPicker() {
+  double cx = Left + Width / 2;
+  Rect work = WorkAreaAt(cx, Top + side * 1.28);
+  var board = Board();
+  board.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+  Size natural = board.DesiredSize;
+  double scale = MenuScale(natural, work);
+  if (scale < 1) board.LayoutTransform = new ScaleTransform(scale, scale);
+  Point pos = PlacePicker(cx, Top + side * .65, natural.Width * scale, natural.Height * scale, work);
+  chooser.Content = board;
+  chooser.Left = pos.X;
+  chooser.Top = pos.Y;
+ }
  void Choose(bool editOrder = false) {
   AbortWalk();
   if (chooser != null) { RefreshBoard(editOrder); chooser.Activate(); return; }
@@ -173,12 +193,10 @@ partial class Band {
   var w = new Window {
    WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, AllowsTransparency = true,
    Background = Brushes.Transparent, Topmost = true, ShowInTaskbar = false,
-   SizeToContent = SizeToContent.WidthAndHeight, Content = Board(), Owner = this
+   SizeToContent = SizeToContent.WidthAndHeight, Owner = this
   };
   chooser = w;
-  var work = WorkAreaAt(Left + Width / 2, Top + side * 1.28);
-  w.Left = Math.Max(work.Left, Math.Min(Left + Width / 2 - 186, work.Right - 378));
-  w.Top = Math.Max(work.Top, Math.Min(Top + side * 0.65 - 422, work.Bottom - 500));
+  LayoutPicker();
   w.Deactivated += delegate { if (w.IsVisible) w.Close(); };
   w.Closed += delegate { editingOrder = false; swapSlot = -1; chooser = null; EnsureAboveTaskbar(); };
   w.KeyDown += (s, e) => { if (e.Key == Key.Escape) w.Close(); };
@@ -313,6 +331,9 @@ partial class Band {
   lastSound = now;
   int k = roleId >= Chime ? 0 : (pitch++) % 5;
   int curId = SoundSlotForRole(roleId);
+  if (curId == 7) eatQuietUntil = Math.Max(eatQuietUntil, now + 1.35);
+  else if (curId == 8) eatQuietUntil = Math.Max(eatQuietUntil, now + 2.35);
+  if (!sound) return;
   EnsureClip(curId,k);
   lock (audioLock) {
    try {
@@ -426,6 +447,7 @@ partial class Band {
  }
 
  Border TrayBoard() {
+  pomoTrayLabel = null;
   var stack = new StackPanel();
   var header = new DockPanel();
   var tools = TrayRow(4, TrayButton("选角",48,28,AfterTrayClose(() => Choose(false))),
@@ -596,6 +618,16 @@ partial class Band {
   if (PlaceTrayMenu(work.Left, 500, 300, 500, work).X != work.Left + 6 ||
       PlaceTrayMenu(work.Right, 500, 300, 500, work).X != work.Right - 300 - 6)
    throw new Exception("Tray menu horizontal edges");
+  Rect small = new Rect(-320, 30, 320, 420);
+  foreach (var size in new[] { new Size(304, 800), new Size(378, 505) }) {
+   double scale = MenuScale(size, small);
+   double w = size.Width * scale, h = size.Height * scale;
+   foreach (var edge in new[] { small.TopLeft, small.BottomRight })
+    foreach (var pos in new[] { PlaceTrayMenu(edge.X, edge.Y, w, h, small), PlacePicker(edge.X, edge.Y, w, h, small) })
+     if (pos.X < small.Left + 5.99 || pos.Y < small.Top + 5.99 ||
+         pos.X + w > small.Right - 5.99 || pos.Y + h > small.Bottom - 5.99)
+      throw new Exception("Compact menu bounds");
+  }
  }
  static Point PlaceTrayMenu(double px, double py, double width, double height, Rect work) {
   double left = ClampRange(px - width / 2, work.Left + 6, work.Right - width - 6);
@@ -607,6 +639,7 @@ partial class Band {
   return new Point(left, top);
  }
  void ShowTrayMenu() {
+  SetDndHidden(dndAuto && FullscreenActive());
   AbortWalk(); CancelScene();
   if (!IsVisible) return;
   if (chooser != null) chooser.Close();
@@ -619,7 +652,7 @@ partial class Band {
   var surface = TraySurface();
   surface.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
   Size natural = surface.DesiredSize;
-  double scale = Math.Min(1, Math.Min((work.Width - 12) / natural.Width, (work.Height - 12) / natural.Height));
+  double scale = MenuScale(natural, work);
   if (scale < 1) surface.LayoutTransform = new ScaleTransform(scale,scale);
   Point pos = PlaceTrayMenu(px, py, natural.Width * scale, natural.Height * scale, work);
   var w = new Window {
@@ -644,25 +677,41 @@ partial class Band {
   return "\"" + Assembly.GetExecutingAssembly().Location + "\"";
  }
 
+ static string LegacyStartupLink() {
+  string folder = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+  if (string.IsNullOrEmpty(folder)) return null;
+  string path = Path.Combine(folder, "小小乐队.lnk");
+  if (!File.Exists(path)) return null;
+  dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+  string target = shell.CreateShortcut(path).TargetPath;
+  return string.Equals(target, Assembly.GetExecutingAssembly().Location, StringComparison.OrdinalIgnoreCase) ? path : null;
+ }
+ static bool StartsCurrentExe(RegistryKey key) {
+  string value = key.GetValue(RunValueName) as string;
+  return value != null && string.Equals(value.Trim().Trim('"'), Assembly.GetExecutingAssembly().Location,
+   StringComparison.OrdinalIgnoreCase);
+ }
  static bool IsAutoStart() {
   try {
-   using (var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false)) {
-    if (key == null) return false;
-    var val = key.GetValue(RunValueName) as string;
-    return !string.IsNullOrEmpty(val) &&
-     string.Equals(val.Trim(), AutoStartCommand(), StringComparison.OrdinalIgnoreCase);
-   }
+   using (var key = Registry.CurrentUser.OpenSubKey(RunKeyPath))
+    return (key != null && StartsCurrentExe(key)) || LegacyStartupLink() != null;
   } catch { return false; }
  }
 
  void ToggleAutoStart() {
+  bool disable = IsAutoStart();
   try {
-   using (var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, true)) {
-    if (key == null) return;
-    if (IsAutoStart()) key.DeleteValue(RunValueName, false);
-    else key.SetValue(RunValueName, AutoStartCommand(), RegistryValueKind.String);
+   using (var key = Registry.CurrentUser.CreateSubKey(RunKeyPath)) {
+    if (!disable) key.SetValue(RunValueName, AutoStartCommand(), RegistryValueKind.String);
+    else if (StartsCurrentExe(key)) key.DeleteValue(RunValueName, false);
    }
   } catch { }
+  if (disable) {
+   try {
+    string legacy = LegacyStartupLink();
+    if (legacy != null) File.Delete(legacy);
+   } catch { }
+  }
   if (trayMenu != null) RefreshTrayMenu();
  }
 }

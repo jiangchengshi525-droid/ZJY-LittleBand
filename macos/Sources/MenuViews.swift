@@ -145,7 +145,7 @@ private struct UtilityControls:View {
                     Button(["无","雨伞","耳罩","冰棍","自动"][i]) { app.living.chooseWeather(mode) }
                         .selected(selected)
                 }
-            }.help("自动天气每小时向 wttr.in 查询一次，网站会看到你的 IP 地址")
+            }.help("自动天气每小时向 wttr.in 查询一次（失败时最多补试一次），网站会看到你的 IP 地址")
             HStack {
                 Button("倒计时") { app.utility.show(.timer) }
                 Button("便利贴") { app.utility.show(.note) }
@@ -204,7 +204,7 @@ struct TrayMenuView:View {
             if app.permission { Text("✓ 键盘联动已授权").foregroundColor(.green) }
             else {
                 Button("全局键盘联动需要权限 · 打开输入监控 ↗") {
-                    NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
+                    app.requestKeyboardAccess()
                 }.selected(true)
             }
             HStack {

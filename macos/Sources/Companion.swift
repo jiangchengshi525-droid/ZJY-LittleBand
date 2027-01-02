@@ -262,6 +262,10 @@ private func internalBattery() -> (ac:Bool, low:Bool)? {
         plugged = battery.ac
         tired = battery.low
     }
+    func refreshAccessory(_ date:Date = Date()) {
+        birthdayId = birthdayRole(on:date)
+        accessory = resolveAccessory(app.settings.accessoryMode,on:date)
+    }
     func tick(_ now:Double, hasBadge:Bool) {
         // Deadlines include sleep. ActiveClock and animation intervals use uptime.
         let date = Date()
@@ -272,8 +276,7 @@ private func internalBattery() -> (ac:Bool, low:Bool)? {
         if now >= nextClock {
             nextClock = now+1
             night = isLateNight(date)
-            birthdayId = birthdayRole(on:date)
-            accessory = resolveAccessory(app.settings.accessoryMode,on:date)
+            refreshAccessory(date)
             if !app.settings.sedentaryEnabled { active = ActiveClock() }
             else {
                 let events:[CGEventType] = [.keyDown,.mouseMoved,.leftMouseDown,.rightMouseDown,.scrollWheel,.leftMouseDragged]
@@ -299,7 +302,9 @@ private func internalBattery() -> (ac:Bool, low:Bool)? {
         if let title = alert ?? (now < until ? message:nil) {
             if alert == nil { bubble.dismiss = nil }
             else if bubble.dismiss == nil { bubble.dismiss = { [weak self] in self?.alert = nil } }
-            bubble.show(title,rest:true,above:(alert == nil ? speaker:nil) ?? app.pets[app.settings.ensembleCount/2],offset:hasBadge ? 38:0)
+            let anchor = visible.first { $0 === speaker }
+            let middle = app.pets[app.settings.ensembleCount/2]
+            bubble.show(title,rest:true,above:alert == nil ? (anchor ?? middle) : middle,offset:hasBadge ? 38:0)
         } else { bubble.hide() }
     }
 }
@@ -323,16 +328,22 @@ struct Stroll {
         pats.append(app.time)
         if pats.count >= 5 { express(.shy,2.6); pats.removeAll() }
     }
-    func cancelWalk() {
+    func cancelWalk(commit:Bool = true) {
         nextWalk = app.time + CGFloat.random(in:55...95)
-        guard let walk = stroll else { return }
+        guard stroll != nil else { return }
+        // Committing the point can synchronously re-enter layout().
         stroll = nil
-        // Only horizontal position changes during a walk. Never write settings from layout().
         let current = panel.frame.insetBy(dx:padding,dy:padding)
-        let rect = current.offsetBy(dx:walk.origin-current.midX,dy:0)
+        let area = app.area(CGPoint(x:current.midX,y:current.midY))
+        let x = clamp(current.midX,area.minX+current.width/2,area.maxX-current.width/2)
+        let rect = current.offsetBy(dx:x-current.midX,dy:0)
         panel.place(rect,padding:padding)
         useAlt = app.alternate(self,at:rect)
         needsDisplay = true
+        if commit && app.settings.ensembleCount == 1 && !CommandLine.arguments.contains("--test") {
+            let p = CGPoint(x:rect.midX,y:rect.midY)
+            if app.settings.point != p { app.settings.point = p }
+        }
     }
     func updateCompanion(_ now:Double, allowWalk:Bool) {
         let t = app.time
@@ -350,7 +361,7 @@ struct Stroll {
         let over = !app.pass && radius < app.settings.side*0.26
         if !app.pass && !app.paused && !lifting && down == nil && app.relay == nil {
             if over && !overHead && !sleeping && !app.living.busy { headPat() }
-            if radius < app.settings.side*0.85 && radius > 8 && t >= dizzyEnd {
+            if !app.forceSleep && radius < app.settings.side*0.85 && radius > 8 && t >= dizzyEnd {
                 if circles.sample(angle:atan2(dy,dx),now:now) {
                     wake()
                     dizzyEnd = t+2.2

@@ -404,42 +404,50 @@ extension CGContext {
         saveGState()
         defer { restoreGState() }
         setLineCap(.round)
-        for i in 0..<2 {
-            let sign:CGFloat = i == 0 ? -1:1
-            let fallback:(CGFloat,CGFloat,CGFloat,CGFloat,String) = (center+sign*59,sit ? 360:415,0,0,"#FFDDCE")
-            let (x,y,a,b,color) = eyes.isEmpty ? fallback:eyes[i]
-            setStrokeColor(ink("#553333").cgColor)
-            setLineWidth(7)
-            if mood == .happy && !isAnimal && !eyes.isEmpty {
-                paint(color)
-                fillEllipse(in:CGRect(x:x-a-3,y:y-b-3,width:2*a+6,height:2*b+6))
-                move(to:CGPoint(x:x-17,y:y+5))
-                addQuadCurve(to:CGPoint(x:x+17,y:y+5),control:CGPoint(x:x,y:y-17))
-                strokePath()
-            }
-            if mood == .happy || mood == .shy {
-                let cx = x+sign*26
-                setFillColor(ink("#FF8396").withAlphaComponent(0.48).cgColor)
-                fillEllipse(in:CGRect(x:cx-32,y:y+23,width:64,height:30))
-                if mood == .shy {
-                    setStrokeColor(ink("#EB6D89").cgColor)
-                    setLineWidth(5)
-                    for j in -1...1 {
-                        let px = cx+CGFloat(j)*13
-                        move(to:CGPoint(x:px-5,y:y+47))
-                        addLine(to:CGPoint(x:px+5,y:y+29))
-                    }
+        if !isAnimal {
+            for i in 0..<2 {
+                let sign:CGFloat = i == 0 ? -1:1
+                let fallback:(CGFloat,CGFloat,CGFloat,CGFloat,String) = (center+sign*59,sit ? 360:415,0,0,"#FFDDCE")
+                let (x,y,a,b,color) = eyes.isEmpty ? fallback:eyes[i]
+                setStrokeColor(ink("#553333").cgColor)
+                setLineWidth(7)
+                if mood == .happy && !eyes.isEmpty {
+                    paint(color)
+                    fillEllipse(in:CGRect(x:x-a-3,y:y-b-3,width:2*a+6,height:2*b+6))
+                    move(to:CGPoint(x:x-17,y:y+5))
+                    addQuadCurve(to:CGPoint(x:x+17,y:y+5),control:CGPoint(x:x,y:y-17))
                     strokePath()
                 }
-            } else if mood == .pout {
-                move(to:CGPoint(x:x-sign*13,y:y-30))
-                addLine(to:CGPoint(x:x+sign*18,y:y-44))
-                strokePath()
+                if mood == .happy || mood == .shy {
+                    let cx = x+sign*26
+                    setFillColor(ink("#FF8396").withAlphaComponent(0.48).cgColor)
+                    fillEllipse(in:CGRect(x:cx-32,y:y+23,width:64,height:30))
+                    if mood == .shy {
+                        setStrokeColor(ink("#EB6D89").cgColor)
+                        setLineWidth(5)
+                        for j in -1...1 {
+                            let px = cx+CGFloat(j)*13
+                            move(to:CGPoint(x:px-5,y:y+47))
+                            addLine(to:CGPoint(x:px+5,y:y+29))
+                        }
+                        strokePath()
+                    }
+                } else if mood == .pout {
+                    move(to:CGPoint(x:x-sign*13,y:y-30))
+                    addLine(to:CGPoint(x:x+sign*18,y:y-44))
+                    strokePath()
+                }
             }
         }
         let offset:CGFloat = sit ? 272:345
         translateBy(x:center+(alt ? -offset:offset),y:sit ? 238:275)
+        if isAnimal && mood == .shy {
+            paint("#FF8396")
+            fillEllipse(in:CGRect(x:-32,y:-15,width:64,height:30))
+            return
+        }
         if mood == .pout {
+            setLineWidth(7)
             setStrokeColor(ink("#DD413A").cgColor)
             addPath(anger)
             strokePath()

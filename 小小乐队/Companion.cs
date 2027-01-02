@@ -529,7 +529,7 @@ partial class Band {
  static readonly string[] replies={"好甜呀，分你一半～","好香！又有精神排练啦～","这块蛋糕好好吃呀！"};
  static readonly string[] milestones={"",""," 下次也一起听歌吧～"," 给你留了前排的座位！"," 新歌第一个唱给你听！"," 你是我们永远的乐队搭档！"};
  void FeedSnack(int index) {
-  if (wide || dragging || draggingEnsemble || fileHover) return;
+  if (wide || dragging || draggingEnsemble || fileHover || dndHidden) return;
   if (frozen) Pause();
   Wake();
   FoodNotice("");
@@ -597,7 +597,7 @@ partial class Band {
  double nextWalk, walkFrom, walkTo, walkStart, walkDuration;
  readonly DrawingGroup walkDrawing=new DrawingGroup();
  bool CanWalk(double t) {
-  return curtain==null && sceneA<0 && offer<0 && walkEnabled && ensembleCount==1 && dockMode==DockMode.Taskbar && !Sleeping && !forceSleep &&
+  return curtain==null && sceneA<0 && offer<0 && walkEnabled && AccessoryForRole(id)!=AccessoryMode.Animal && ensembleCount==1 && dockMode==DockMode.Taskbar && !Sleeping && !forceSleep &&
    !frozen && !dndHidden && !dragging && !armed && !IsMenuOpen && !relaying && !wide && !fileHover &&
    !eatActive && !measuring && t-lastInteract>8;
  }
@@ -691,13 +691,13 @@ partial class Band {
   while(item is DrawingGroup) item=((DrawingGroup)item).Children[0];
   if(((ImageDrawing)item).ImageSource!=expected) throw new Exception("Sleep accessory " + role);
  }
- int[] PosePixels(int role, bool sit, bool alt, bool active, double blinkAndSwing) {
+ int[] PosePixels(int role, bool sit, bool alt, bool active, double blinkAndSwing, Emote mood=Emote.None) {
   var visual = new DrawingVisual();
   double power = active ? 1 : 0;
   using(var g = visual.RenderOpen()) {
    g.PushTransform(new TranslateTransform(16,48));
    g.PushTransform(new ScaleTransform(160.0/N,160.0/N));
-   RenderRoleFrame(g,role,sit,active ? .14 : 1.0,14*power,power,power,.92*power,blinkAndSwing,alt,blinkAndSwing,.14);
+   RenderRoleFrame(g,role,sit,active ? .14 : 1.0,14*power,power,power,.92*power,blinkAndSwing,alt,blinkAndSwing,.14,mood);
    g.Pop();
    g.Pop();
   }
@@ -789,6 +789,22 @@ partial class Band {
   var active = PosePixels(role,sit,alt,true,0);
   var blinking = PosePixels(role,sit,alt,true,1);
   string pose = role + " sit=" + sit + " alt=" + alt;
+  // Only the side badge may change. Compare every pixel outside its bounds.
+  double scale=160.0/(sit ? 1024 : 1254);
+  double center=!sit ? freeCenter[role] : alt ? 1024-hatPlacement[role,0]+altCorrection[role] : hatPlacement[role,0];
+  double badgeX=16+scale*(center+(alt ? -272 : sit ? 272 : 345));
+  double badgeY=48+scale*(sit ? 238 : 275);
+  foreach(var mood in new[]{Emote.Happy,Emote.Shy,Emote.Pout,Emote.Surprised}) {
+   var pixels=PosePixels(role,sit,alt,false,0,mood);
+   int changed=0;
+   for(int i=0;i<pixels.Length;i++) {
+    if(pixels[i]==idle[i]) continue;
+    if(Math.Abs(i%192-badgeX)>12 || Math.Abs(i/192-badgeY)>12)
+     throw new Exception("Animal face changed " + pose + " " + mood);
+    changed++;
+   }
+   Require636(changed>0,"missing animal badge "+pose+" "+mood);
+  }
   if(System.Linq.Enumerable.SequenceEqual(idle,active)) throw new Exception("Static animal " + pose);
   if(!System.Linq.Enumerable.SequenceEqual(active,blinking)) throw new Exception("Human overlay on animal " + pose);
  }
@@ -1037,6 +1053,75 @@ partial class Band {
 
 }
 partial class Band {
+ void CheckWindowsFixes() {
+  bool savedSound=sound;
+  try {
+   sound=false;
+   foreach(int effect in new[]{7,8}) {
+    eatQuietUntil=0;
+    PlayRole(effect);
+    Require636(eatQuietUntil-lastSound>=(effect==7 ? 1.34 : 2.34),"effect suppression "+effect);
+   }
+   manualWeather=WeatherMode.Rain; autoWeatherEnabled=true;
+   Save636(); activeWeather=WeatherMode.Rain; Load636();
+   Require636(autoWeatherEnabled && manualWeather==WeatherMode.Rain && activeWeather==WeatherMode.Off,"weather startup");
+   lastOffWorkDate="";
+   StartCurtain(false);
+   Require636(curtain!=null && lastOffWorkDate=="","manual curtain");
+   curtain.Close();
+   StartCurtain(true);
+   Require636(curtain!=null && lastOffWorkDate==DayKey(DateTime.Now),"automatic curtain");
+   curtain.Close();
+   SaveOffWork(DateTime.Today.AddMinutes((offWorkMinute+1)%60).AddHours(offWorkHour),true);
+   Load636();
+   Require636(lastOffWorkDate=="","edited curtain time");
+
+   SetEnsemble(1,false);
+   walkEnabled=true; Wake();
+   SetAccessory(AccessoryMode.None,-1);
+   Require636(CanWalk(lastInteract+10),"walking control");
+   SetAccessory(AccessoryMode.Animal,-1);
+   Require636(!CanWalk(lastInteract+10),"animal walk");
+   singerLayers.Clear();
+   try {
+    SetEnsemble(6,false);
+    Require636(singerLayers.Count==0,"animal singer preload");
+   } finally { singerLayers.Clear(); }
+   SetAccessory(AccessoryMode.None,-1);
+   SetEnsemble(1,false);
+   Rect work=DockWork();
+   double mid=work.Left+work.Width/2;
+   Action<string> checkCenter=name=>Require636(Math.Abs(Left+Width/2-mid)<.01,name);
+   SetEnsemble(2,false,mid); checkCenter("restore center");
+   SwapOrder(0,1); checkCenter("swap center");
+   ResetOrder(); checkCenter("reset center");
+   EnsembleDoubleClick(); checkCenter("duo center");
+   SetEnsemble(3,false); checkCenter("trio center");
+   EnsembleDoubleClick(); checkCenter("trio rotation center");
+
+   awards.Clear();
+   Opacity=0; Show();
+   hwnd=new System.Windows.Interop.WindowInteropHelper(this).Handle;
+   Left=work.Left+work.Width*.65-HeadAt(seats[0]).X;
+   Top=work.Top-HeadAt(seats[0]).Y-10;
+   SetNote("test",false);
+   StartCountdown(1,"test",0);
+   UtilityTick(1);
+   Require636(timerPill.Top>=work.Top && notePaper.Top>=timerPill.Top+timerPill.ActualHeight+3.99,
+    "utility overlap: "+timerPill.Top+" + "+timerPill.ActualHeight+" vs "+notePaper.Top);
+   ToggleCountdown(2);
+   timerPill.Close(); notePaper.Close();
+   Require636(timerPill==null && notePaper==null && deadline==0 && !paused,"external close");
+   UtilityTick(3);
+   Require636(timerPill==null && notePaper!=null && notePaper.IsVisible,"utility reopen");
+  } finally {
+   sound=savedSound;
+   hwnd=IntPtr.Zero;
+   CloseUtilities();
+   if(IsVisible) Close();
+  }
+ }
+
  void CheckLiving() {
   Verify636();
  }
@@ -1044,6 +1129,15 @@ partial class Band {
 partial class Band {
  static void Require636(bool ok,string test) { if(!ok) throw new Exception("v6.36 "+test); }
  void Verify636() {
+  weatherRetried=false;
+  foreach(double delay in new double[]{120,3600,120,3600})
+   Require636(NextWeatherDelay()==delay,"weather retry cycle");
+  Require636(NextWeatherDelay()==120,"weather first request");
+  double forecastTime=pomoClock.Elapsed.TotalSeconds;
+  WeatherSucceeded();
+  Require636(nextWeather>=forecastTime+3600 && NextWeatherDelay()==120,"weather success reset");
+  weatherRetried=false;
+  nextWeather=0;
   WeatherMode mode; int degrees; string desc;
   string[] skies={"Light rain","Snow","Cloudy","Sunny","Fair"};
   int[] temps={32,-2,6,33,21};

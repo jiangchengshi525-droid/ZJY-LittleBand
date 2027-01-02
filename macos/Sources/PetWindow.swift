@@ -185,8 +185,12 @@ final class PetCanvas:Canvas {
     var down:CGPoint?, pressed:CGFloat = 0, lifting = false, hover = false
     var angle:CGFloat = 0, velocity:CGFloat = 0, lastX:CGFloat = 0, direction:CGFloat = 1
     var failed = false, rejected = false
-    var sleeping:Bool { !lifting && !hover && app.relay == nil && (app.forceSleep || app.time - lastInteract >= (app.companion.night ? 150:300)) }
-    func wake() { cancelWalk(); lastInteract = app.time; app.forceSleep = false }
+    var sleeping:Bool {
+        !lifting && !hover && app.relay == nil &&
+            (app.forceSleep || ((mode == .taskbar || mode == .free) &&
+                app.time - lastInteract >= (app.companion.night ? 150:300)))
+    }
+    func wake() { cancelWalk(commit:true); lastInteract = app.time; app.forceSleep = false; needsDisplay = true }
     init(_ controller:AppController) {
         app = controller
         super.init(frame:.zero)
@@ -232,24 +236,28 @@ final class PetCanvas:Canvas {
     }
     override func rightMouseDown(with event:NSEvent) {
         guard down == nil, !lifting else { return }
-        app.living.cancel(); cancelWalk()
+        app.living.cancel(); cancelWalk(commit:true)
         app.showMenu(from:self, at:convert(event.locationInWindow, from:nil))
     }
     override func scrollWheel(with event:NSEvent) {
         if event.scrollingDeltaY != 0 { app.resize(event.scrollingDeltaY > 0 ? 5 : -5) }
     }
     override func draggingEntered(_ sender:NSDraggingInfo) -> NSDragOperation {
+        guard !app.paused, app.relay == nil else { return [] }
         app.living.cancel()
         wake(); hover = true; needsDisplay = true
         return sender.draggingSourceOperationMask.contains(.move) ? .move:.generic
     }
-    override func draggingExited(_ sender:NSDraggingInfo?) { hover = false }
+    override func draggingExited(_ sender:NSDraggingInfo?) { hover = false; needsDisplay = true }
     override func performDragOperation(_ sender:NSDraggingInfo) -> Bool {
-        hover = false; wake()
+        hover = false
+        defer { needsDisplay = true }
+        guard !app.paused, app.relay == nil else { return false }
+        wake()
         let items = sender.draggingPasteboard.pasteboardItems ?? []
         let urls = items.compactMap { $0.string(forType:.fileURL).flatMap { URL(string:$0) } }
         guard urls.count == items.count, canTrashBatch(urls) else {
-            eat = app.time; failed = true; rejected = true; needsDisplay = true
+            eat = app.time; failed = true; rejected = true
             return false
         }
         eat = app.time; failed = false; rejected = false
@@ -296,6 +304,7 @@ final class PetCanvas:Canvas {
         let e = t-eat, happy = t-pat, age = t-beat
         let top = mode == .peekTop ? r.maxY+8:r.minY-24
         if sleeping && (mode == .taskbar || mode == .free) {
+            mood = .none
             let slow = sin(t*1.25 + CGFloat(id)*0.9)
             let pivot = mode == .taskbar ? r.minY+r.height*845/1280:r.midY
             g.layer {

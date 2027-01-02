@@ -6,6 +6,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -102,8 +103,9 @@ partial class Band {
   if(forms.Length==6 && Array.TrueForAll(forms,v=>v=="0" || v=="1"))
    for(int r=0;r<6;r++) memberForm[r]=forms[r]=="1" ? RoleForm.Instrument : RoleForm.Vocal;
   WeatherMode m;
-  manualWeather=activeWeather=Enum.TryParse(get("manualWeather"),out m) && Enum.IsDefined(typeof(WeatherMode),m)?m:WeatherMode.Off;
+  manualWeather=Enum.TryParse(get("manualWeather"),out m) && Enum.IsDefined(typeof(WeatherMode),m)?m:WeatherMode.Off;
   autoWeatherEnabled=get("autoWeatherEnabled")=="True";
+  activeWeather=autoWeatherEnabled ? WeatherMode.Off : manualWeather;
   offWorkAutoEnabled=get("offWorkAutoEnabled")!="False";
   int value;
   offWorkHour=int.TryParse(get("offWorkHour"),out value)&&value>=0&&value<24?value:18;
@@ -166,9 +168,16 @@ partial class Band {
  void FoldNote() { SetNote(stickyText,!stickyFolded); }
  Window Floating(FrameworkElement child,string tip) {
   child.ToolTip=tip; child.Cursor=Cursors.Hand;
-  return new Window { Owner=this,WindowStyle=WindowStyle.None,AllowsTransparency=true,
+  var w=new Window { Owner=this,WindowStyle=WindowStyle.None,AllowsTransparency=true,
    Background=Brushes.Transparent,ShowActivated=false,Topmost=true,ShowInTaskbar=false,
    ResizeMode=ResizeMode.NoResize,SizeToContent=SizeToContent.WidthAndHeight,Content=child };
+  w.SourceInitialized+=delegate {
+   if(w.ShowActivated) return;
+   const int GWL_EXSTYLE=-20, WS_EX_NOACTIVATE=0x08000000;
+   IntPtr handle=new WindowInteropHelper(w).Handle;
+   SetWindowLong(handle,GWL_EXSTYLE,GetWindowLong(handle,GWL_EXSTYLE)|WS_EX_NOACTIVATE);
+  };
+  return w;
  }
  Window NewPaper() {
   var label=Label(stickyFolded?"📝":stickyText,14,"#65411F");
@@ -182,7 +191,9 @@ partial class Band {
    Margin=new Thickness(0,5,0,0),VerticalAlignment=VerticalAlignment.Top });
   grid.MouseLeftButtonUp+=delegate { FoldNote(); };
   grid.MouseRightButtonUp+=delegate { NoteEditor(); };
-  return Floating(grid,"单击折叠或展开 · 右键编辑");
+  var w=Floating(grid,"单击折叠或展开 · 右键编辑");
+  w.Closed+=delegate { if(notePaper==w) notePaper=null; };
+  return w;
  }
  Window NewPill() {
   timerPillText=Label("",13,"#73431E");
@@ -190,19 +201,31 @@ partial class Band {
    BorderThickness=new Thickness(1),BorderBrush=Ink("#E6BD83"),Padding=new Thickness(12,6,12,6) };
   card.MouseLeftButtonUp+=delegate { ToggleCountdown(pomoClock.Elapsed.TotalSeconds); };
   card.MouseRightButtonUp+=delegate { deadline=0; paused=false; };
-  return Floating(card,"单击暂停或继续 · 右键取消");
+  var w=Floating(card,"单击暂停或继续 · 右键取消");
+  w.Closed+=delegate {
+   if(timerPill!=w) return;
+   timerPill=null;
+   if(deadline>0 && hwnd!=IntPtr.Zero) { deadline=0; paused=false; }
+  };
+  return w;
  }
- void PlaceUtility(Window w,double offset) {
+ Rect PlaceUtility(Window w,double offset,Rect pill) {
   var content=(FrameworkElement)w.Content;
   content.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
-  Size size=content.DesiredSize;
+  // SizeToContent rounds fractional text metrics to whole device pixels.
+  Size size=new Size(Math.Ceiling(content.DesiredSize.Width),Math.Ceiling(content.DesiredSize.Height));
   Rect area=DockWork();
   Point head=HeadAt(ensembleCount>1?seats[0]:null);
   double x=Left+head.X-side*.47-size.Width;
   if(x<area.Left) x=Left+HeadAt(ensembleCount>1?seats[seats.Count-1]:null).X+side*.47;
   w.Left=ClampRange(x,area.Left,area.Right-size.Width);
   w.Top=ClampRange(Top+head.Y+offset,area.Top,area.Bottom-size.Height);
+  if(!pill.IsEmpty && w.Left<pill.Right && w.Left+size.Width>pill.Left && w.Top<pill.Bottom+4) {
+   w.Top=ClampRange(pill.Bottom+4,area.Top,area.Bottom-size.Height);
+   if(w.Top<pill.Bottom+4) timerPill.Top=Math.Max(area.Top,w.Top-4-pill.Height);
+  }
   if(!w.IsVisible) w.Show();
+  return new Rect(w.Left,w.Top,Math.Max(size.Width,w.ActualWidth),Math.Max(size.Height,w.ActualHeight));
  }
  void UtilityTick(double now) {
   if(dndHidden || !IsVisible) {
@@ -213,15 +236,16 @@ partial class Band {
   }
   if(utilityDialog!=null && !utilityDialog.IsVisible) utilityDialog.Show();
   AdvanceCountdown(now);
+  Rect pill=Rect.Empty;
   if(deadline>0) {
    if(timerPill==null) timerPill=NewPill();
    string caption=CountdownCaption(now);
    if(timerPillText.Text!=caption) timerPillText.Text=caption;
-   PlaceUtility(timerPill,-42);
+   pill=PlaceUtility(timerPill,-42,Rect.Empty);
   } else if(timerPill!=null) { timerPill.Close(); timerPill=null; }
   if(stickyText!="") {
    if(notePaper==null) notePaper=NewPaper();
-   PlaceUtility(notePaper,0);
+   PlaceUtility(notePaper,0,pill);
   }
   if(awards.Count>0 && Available && now>=bubbleUntil) {
    ShowBubble("🏆 解锁成就 · "+awards.Dequeue(),3,"#FFF7D6","#D79B29","#86450F");
@@ -287,6 +311,11 @@ partial class Band {
   OpenUtility(Cream(panel));
  }
 
+ void SaveOffWork(DateTime time,bool enabled) {
+  if(offWorkHour!=time.Hour || offWorkMinute!=time.Minute) lastOffWorkDate="";
+  offWorkHour=time.Hour; offWorkMinute=time.Minute; offWorkAutoEnabled=enabled;
+  Save636();
+ }
  Border AchievementBoard() {
   var stack=new StackPanel();
   stack.Children.Add(TrayRow(12,Label("🏆 乐队成就手册",21,"#59331B"),Label(unlocked.Count+" / 12",17,"#AB6922")));
@@ -320,8 +349,7 @@ partial class Band {
    if(!DateTime.TryParseExact(time.Text,"HH:mm",CultureInfo.InvariantCulture,DateTimeStyles.None,out d)) {
     hint.Text="时间无效"; return;
    }
-   offWorkHour=d.Hour; offWorkMinute=d.Minute; offWorkAutoEnabled=auto.IsChecked==true;
-   Save636(); utilityDialog.Close();
+   SaveOffWork(d,auto.IsChecked==true); utilityDialog.Close();
   },"#FFDF8D"),TrayButton("关闭",84,32,()=>utilityDialog.Close())));
   return Cream(stack);
  }
@@ -341,7 +369,7 @@ partial class Band {
  void AddUtilityRows(StackPanel stack) {
   var row=TrayRow(0);
   string[] weatherLabels={"无","雨伞","耳罩","冰棍","自动"};
-  string[] tips={"关闭天气配饰","雨雪 · 撑伞","天冷 · 戴耳罩","天热 · 吃冰棍","自动天气 · 开启后每小时访问 wttr.in，按 IP 估算所在地"};
+  string[] tips={"关闭天气配饰","雨雪 · 撑伞","天冷 · 戴耳罩","天热 · 吃冰棍","自动天气 · 开启后每小时访问 wttr.in（失败时最多补试一次），按 IP 估算所在地"};
   for(int i=0;i<5;i++) {
    int index=i;
    bool selected=autoWeatherEnabled?i==4:i==(int)manualWeather;
@@ -353,7 +381,7 @@ partial class Band {
   stack.Children.Add(TrayRow(5,TrayButton("⏰ 提醒我",88,28,AfterTrayClose(OpenReminders)),
    TrayButton("⏱ 倒计时",88,28,AfterTrayClose(TimerEditor)),TrayButton("📝 便利贴",88,28,AfterTrayClose(NoteEditor))));
   var second=TrayRow(5,TrayButton("🏆 成就",79,28,AfterTrayClose(()=>OpenUtility(AchievementBoard()))),
-   TrayButton("🎉 下班庆祝",101,28,AfterTrayClose(StartCurtain),"#FFF1DF","#8F4A10"),
+   TrayButton("🎉 下班庆祝",101,28,AfterTrayClose(()=>StartCurtain(false)),"#FFF1DF","#8F4A10"),
    companionBubble.IsHitTestVisible?TrayButton("✓ 收起提醒",84,28,DismissAlert):TrayButton("回右下角",84,28,Home));
   second.Margin=new Thickness(0,3,0,0); stack.Children.Add(second);
  }
