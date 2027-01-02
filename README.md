@@ -2,12 +2,12 @@
 <p align="center">把电脑任务栏变成小舞台，让生、醒、糊、远、亮、虎陪你打字、听歌、吃废稿。</p>
 
 <p align="center">
-  <a href="https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/download/v6.36/LittleBand-Windows-v6.36.zip">
-    <img alt="下载 Windows 安装包 v6.36" src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_%E4%B8%8B%E8%BD%BD_Windows_%E5%AE%89%E8%A3%85%E5%8C%85_(v6.36_%C2%B7_49MB)-22A06B?style=for-the-badge&logo=windows&logoColor=white">
+  <a href="https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/download/v6.38/LittleBand-Windows-v6.38.zip">
+    <img alt="下载 Windows 安装包 v6.38" src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_%E4%B8%8B%E8%BD%BD_Windows_%E5%AE%89%E8%A3%85%E5%8C%85_(v6.38_%C2%B7_56MB)-22A06B?style=for-the-badge&logo=windows&logoColor=white">
   </a>
   &nbsp;
-  <a href="https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/download/v6.36-mac-beta/LittleBand-macOS-v6.36-beta.dmg">
-    <img alt="下载 macOS 测试版 v6.36 Beta DMG" src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_%E4%B8%8B%E8%BD%BD_macOS_%E6%B5%8B%E8%AF%95%E7%89%88_(v6.36_Beta_DMG)-7644BF?style=for-the-badge&logo=apple&logoColor=white">
+  <a href="https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/download/v6.38-mac-beta/LittleBand-macOS-v6.38-beta.dmg">
+    <img alt="下载 macOS 测试版 v6.38 Beta DMG" src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_%E4%B8%8B%E8%BD%BD_macOS_%E6%B5%8B%E8%AF%95%E7%89%88_(v6.38_Beta_DMG)-7644BF?style=for-the-badge&logo=apple&logoColor=white">
   </a>
 </p>
 
@@ -27,20 +27,21 @@
 ## 📥 下载与使用
 
 > [!IMPORTANT]
-> **Windows 安装步骤（v6.36 活色生香大版本，约 49 MB）：**
-> 1. **下载安装包**：点击 **[LittleBand-Windows-v6.36.zip](https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/download/v6.36/LittleBand-Windows-v6.36.zip)** 直接下载；  
->    或进入 [Releases 页面](https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/latest) 在 **Assets** 中下载 **`LittleBand-Windows-v6.36.zip`**（右上角 `Code → Download ZIP` 为源码包，不含可执行程序）。
-> 2. **解压缩**：右键压缩包选择 **「全部解压缩」**。
-> 3. **运行程序**：
->    - 免安装直接运行：双击 **`LittleBand6.exe`**，右键系统托盘图标即可使用全部功能。自 v6.36.1 起，也可右键小人直接打开完整菜单。功能包括 72 张手绘节日重绘、成员对话、随机意外、一天作息、天气换装与可选天气提醒、鼠标靠近击掌、12 枚成就手册、下班剧场幕布谢幕、倒计时、便利贴、投喂好感、听歌律动、番茄钟、全屏勿扰、开机自启等。
->    - 安装到固定目录并建快捷方式：双击 **`一键安装到桌面.bat`**；如需卸载，双击 **`卸载小小乐队.bat`**。
+> **Windows 快速开始（v6.38 · 约 56 MB）**
+> 1. 下载 **[LittleBand-Windows-v6.38.zip](https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/download/v6.38/LittleBand-Windows-v6.38.zip)**，或在 [Releases 页面](https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/latest) 的 **Assets** 中选择同名文件。`Code → Download ZIP` 仅含源码。
+> 2. 右键 ZIP 文件，选择「全部解压缩」，再双击 **`LittleBand6.exe`** 即可运行。
+> 3. **右键人物直达全部功能**，右键托盘图标也能打开同一菜单。试试「全员乐器」，或在换装栏点「动物」，再放首歌看乐队跟着节奏演奏。
+>
+> v6.38 支持**主唱 / 乐器双形态**、**动物塑**、**动态听歌律动**和**正在播放识别**，另有 72 张节日重绘立绘和 10 项实用与鲜活功能。
+>
+> 如需安装并创建桌面快捷方式，双击 `一键安装到桌面.bat`。卸载时双击 `卸载小小乐队.bat`。
 
 > [!TIP]
 > **Windows 安全提示说明**：首次运行若弹出「Windows 已保护你的电脑」（个人开源程序未购买商业数字签名），点击 **「更多信息」→「仍要运行」** 即可。默认纯离线运行、不录音、不读取剪贴板内容、不记录按键内容；「自动天气」**默认关闭**，仅在用户手动开启后每小时查询一次公开天气接口 `wttr.in`。
 
 > [!NOTE]
-> **macOS 测试版（v6.36 Beta · 全功能对齐 Windows，支持 macOS 13+ Apple Silicon 与 Intel 通用）：**
-> 1. 点击 **[LittleBand-macOS-v6.36-beta.dmg](https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/download/v6.36-mac-beta/LittleBand-macOS-v6.36-beta.dmg)** 直接下载（或进入 [v6.36-mac-beta 发布页](https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/tag/v6.36-mac-beta)）；
+> **macOS 测试版（v6.38 Beta · 支持 macOS 13+ Apple Silicon 与 Intel 通用）：**
+> 1. 点击 **[LittleBand-macOS-v6.38-beta.dmg](https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/download/v6.38-mac-beta/LittleBand-macOS-v6.38-beta.dmg)** 直接下载（或进入 [v6.38-mac-beta 发布页](https://github.com/jiangchengshi525-droid/ZJY-LittleBand/releases/tag/v6.38-mac-beta)）；
 > 2. 双击挂载 `.dmg`，将 **`LittleBand.app`** 拖入「应用程序（Applications）」文件夹；
 > 3. 首次打开如提示「无法验证开发者 / 已损坏」（个人开源未购买商业签名），在终端执行 `xattr -cr /Applications/LittleBand.app` 后即可打开；全局敲键盘演奏需在「系统设置 → 隐私与安全性 → 输入监控」中授权。
 
@@ -61,14 +62,31 @@
 
 ---
 
-## ✨ 常用玩法一览
+## ✨ v6.38 玩法一览
 
-- **👑 72 张逐人重绘节日立绘 & 每人独立朝向**：**18 圣诞帽 + 18 红围巾 + 18 六人专属大号派对造型 + 18 寿星豪华大皇冠** 真正压发/绕颈融合（按需懒加载节省内存），托盘支持 **`自动 / 无 / 圣诞 / 围巾 / 派对 / 寿星`** 一键切换及每人单独翻转朝向！
-- **🎤 成员间对话 · 🎲 随机舞台意外 · 🌙 一天作息**：合奏空闲触发 15 对成员专属拌嘴；6 种角色小意外（断弦、麦没电、风箱卡住等）；早间咖啡、午休、下午茶、深夜暖光小夜灯与周末放松台词！
-- **☔ 天气换装 & 天气提醒 · 👋 鼠标靠近击掌**：托盘 **`无 / 雨伞 / 耳罩 / 冰棍 / 自动`**（自动天气默认关闭保护隐私，开启后每小时查询 `wttr.in` 并主动提醒带伞/保暖/降温；耳罩自动避让节日帽）；轻悬停抬头注视、2.4 秒弹出 `✋ 击个掌！` 点击起跳击掌加好感！
-- **🏆 12 枚成就手册 · 🎉 下班剧场幕布谢幕**：独立存档记录 12 枚徽章进度与解锁日期；默认工作日 `18:00` 自动（可改时间/开关）或托盘一键 **`🎉 下班庆祝`**，放下红金剧场幕布 + 双追光 + 彩纸 + 全员鞠躬谢幕！
-- **⏱ 倒计时 · 📝 便利贴 · ⏰ 提醒事项 · 💧 久坐喝水 · 🎵 正在播放识曲**：独立倒计时悬浮胶囊（`3/5/10/15` 分 + 自定义）、可折叠暖黄便利贴（80 字持久化）、自定义提醒与切歌气泡！
-- **🍬 投喂好感度 · 🎭 4 种情绪表情 · 🚶 任务栏散步 · 🖱️ 逗猫转晕 · 📋 剪贴板/截图反应 · 🔋 电量/网络状态 · 🎧 听歌律动 · 🍅 番茄钟 · 🎬 全屏勿扰 · 💤 打瞌睡**：全功能 Windows / macOS 双端齐发！
+- **右键人物直达全部功能**。右键托盘图标也能打开同一菜单。
+- **全员主唱 / 乐器双形态（18 张立绘）**。一键切换「全员主唱 / 全员乐器 / 默认」，也可以逐人混搭。演奏时有 **6 种专属乐器音色**，飘出的音符采用每位成员的**官方应援色**。
+  - 主唱造型里，生拿红麦，亮拿蓝白渐变麦。
+  - 乐器造型里，醒拿玫粉色词本和钢笔，糊敲金黄迷你架子鼓，虎弹绿蓝老虎电吉他，远弹亮黄四弦贝斯。
+- **纯原画风 6 人动物塑（18 张立绘）**。在换装栏点「动物」，就能看到鲨鱼、墨镜小猫、圆框眼镜猫头鹰、灰绿小恐龙、暖橘小老虎和暖黄小鸟。每只都有盘腿、坐栏和反向坐栏三种姿势。
+- **动态听歌律动与正在播放识别**。在 Windows 上，乐队随歌曲强弱摇摆、弹跳。播放或切歌时，气泡会显示 `🎵 正在播放：《歌名》`。
+
+| 主唱 / 乐器双形态 | 六人动物塑 |
+| :---: | :---: |
+| ![六位成员的主唱与乐器造型](docs/images/dual_forms.png) | ![六只小动物的盘腿、坐栏与反向坐栏造型](docs/images/animals.png) |
+
+### 👑 72 张节日重绘立绘
+
+圣诞帽、红围巾、派对造型和寿星皇冠各 18 张。右键选择「自动 / 无 / 圣诞 / 围巾 / 派对 / 寿星」，还可以单独调整每位成员的朝向。
+
+### 🎁 10 项实用与鲜活功能
+
+- **成员对话、随机舞台意外、一天作息**。合奏间隙能看到 15 对成员的拌嘴，还会遇到断弦、麦没电等 6 种小意外。从早间咖啡到深夜小夜灯，道具随时间变化。
+- **天气换装、天气提醒、鼠标靠近击掌**。可选雨伞、耳罩或冰棍，开启自动天气后还能收到带伞、保暖或降温提醒。鼠标悬停 2.4 秒，点击「✋ 击个掌！」就能增加好感。
+- **成就手册、下班剧场**。手册记录 12 枚徽章的进度和解锁日期。默认工作日 `18:00` 全员鞠躬谢幕，也可以改时间、关闭或手动点「下班庆祝」。
+- **倒计时、便利贴**。倒计时可选 3、5、10、15 分钟或自定义时长。便利贴可折叠，自动保存最多 80 字。
+
+还有投喂好感、情绪表情、任务栏散步、逗猫转晕、剪贴板与截图反应、电量与网络提示、自定义提醒、久坐喝水提醒、番茄钟、全屏勿扰和打瞌睡。
 
 | 5 套手绘作息/天气道具 | 红金剧场幕布谢幕庆祝 |
 | :---: | :---: |
@@ -121,8 +139,10 @@ $test.ExitCode
 ```text
 ZJY-LittleBand/
 ├── 小小乐队/           10 份零依赖 Windows C# 源码、band.ico、build.ps1
-├── macos/              原生 Swift macOS 13+ 全功能源码（375 张资源）与通用打包脚本
+├── macos/              原生 Swift macOS 13+ 全功能源码（411 张资源）与通用打包脚本
 ├── 音乐桌宠六人组/     6 位成员桌面坐姿原画
+├── 坐栏形态/ 坐栏形态反/ 盘腿形态/  18 张主唱与乐器双形态立绘
+├── 坐栏动物/ 坐栏动物反/ 盘腿动物/  18 张纯原画风动物塑立绘
 ├── 坐栏圣诞/ 坐栏圣诞反/ 盘腿圣诞/  18 张手绘圣诞帽重绘立绘
 ├── 坐栏围巾/ 坐栏围巾反/ 盘腿围巾/  18 张手绘红围巾重绘立绘
 ├── 坐栏派对/ 坐栏派对反/ 盘腿派对/  18 张六人专属大号派对造型
