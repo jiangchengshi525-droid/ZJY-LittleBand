@@ -73,28 +73,31 @@ extension CGContext {
         scaleBy(x:rect.width/box.width,y:rect.height/box.height)
         let alt = sit && useAlt
         let accessory = effectiveAccessory(for:id,resolved:resolved,birthdayRole:birthdayId)
-        let tallFree = accessory == .xmas || accessory == .party || accessory == .birthdayStar || accessory == .animal
+        let isAnimal = accessory == .animal
+        let tallFree = accessory == .xmas || accessory == .party || accessory == .birthdayStar || isAnimal
         let baked = tallFree || accessory == .cny
-        let suffix = accessory == .animal ? "animal" : accessory == .birthdayStar ? "bstar" : accessory == .party ? "party" : accessory == .xmas ? "xmas" : accessory == .cny ? "cny" : ""
+        let suffix = isAnimal ? "animal" : accessory == .birthdayStar ? "bstar" : accessory == .party ? "party" : accessory == .xmas ? "xmas" : accessory == .cny ? "cny" : ""
         let key = (alt ? "sitbaralt" : sit ? "sitbar" : "pet") + (sit ? suffix : "") + String(id)
         let tallBox = CGRect(x:0,y:-146,width:1254,height:1400)
         let bodyBox = !sit && tallFree ? tallBox : box
         let bodyKey = !sit && baked ? "pet"+suffix+String(id) : key
         let move = smooth(elapsed/0.105)*(1-smooth((elapsed-0.23)/0.38))
-        if alt && elapsed < 0.85 {
+        if (alt || isAnimal) && elapsed < 0.85 {
+            let x: CGFloat = sit ? 512 : 627
+            let y: CGFloat = sit ? (id == 2 && !isAnimal ? 650 : 845) : 1080
             if id == 0 {
                 translateBy(x:0,y:-14*sin(CGFloat.pi*smooth(elapsed/0.32)))
-                turn(angle*0.22,512,845)
+                turn(angle*0.22,x,y)
             } else if id == 2 {
                 let pull = move*direction
-                turn(-2*pull,512,650)
-                translateBy(x:512,y:0)
+                turn(-2*pull,x,y)
+                translateBy(x:x,y:0)
                 scaleBy(x:1+0.045*pull,y:1)
-                translateBy(x:-512,y:0)
+                translateBy(x:-x,y:0)
             } else {
                 let phase = elapsed*10 + CGFloat(id)*1.13
                 translateBy(x:0,y:-move*(20+7*cos(2*phase)))
-                turn(move*2.8*sin(phase),512,845)
+                turn(move*2.8*sin(phase),x,y)
             }
         }
         livingProps(id,sit,alt,false,accessory,weather,phase,front:false)
@@ -103,7 +106,7 @@ extension CGContext {
             restoreGState() // Remove the swinging-leg clip before painting foreground props.
             livingProps(id,sit,alt,false,accessory,weather,phase,front:true)
         }
-        if sit && abs(legSwing) > 0.004 {
+        if sit && !isAnimal && abs(legSwing) > 0.004 {
             // Overlap the knee seam. Keep the reverse coat and crossed boots together.
             let splits:[CGFloat] = [512,460,540,574,582,534,512,564,512,450,442,800]
             let split = splits[id+(alt ? 6:0)]
@@ -121,7 +124,7 @@ extension CGContext {
             }
             clip(to:CGRect(x:0,y:-220,width:1024,height:1068))
         }
-        if alt { sprite(key,box) }
+        if alt || isAnimal { sprite(bodyKey,bodyBox) }
         else if id == 0 && elapsed < 0.85 {
             sprite(bodyKey,bodyBox)
             layer {
@@ -221,8 +224,8 @@ extension CGContext {
             }
         } else { sprite(bodyKey,bodyBox) }
         if !baked { accessoryArt(id,accessory,sit:sit,alt:alt) }
-        expressionArt(id,mood,sit:sit,alt:alt)
-        if blink > 0 && mood != .happy {
+        expressionArt(id,mood,sit:sit,alt:alt,isAnimal:isAnimal)
+        if !isAnimal && blink > 0 && mood != .happy {
             let eyes = (alt ? sitAltEyeOverlays : sit ? Art.sitEyeOverlays:Art.seatEyeOverlays)[id]
             guard eyes.count == 2 else { return }
             let slope = atan2(eyes[1].1-eyes[0].1,eyes[1].0-eyes[0].0)
@@ -354,7 +357,7 @@ extension CGContext {
             sprite(image,CGRect(x:-size/2,y:-size/2,width:size,height:size))
         }
     }
-    func expressionArt(_ id:Int,_ mood:Emote,sit:Bool,alt:Bool) {
+    func expressionArt(_ id:Int,_ mood:Emote,sit:Bool,alt:Bool,isAnimal:Bool = false) {
         guard mood != .none else { return }
         let center = !sit ? centers[id] : alt ? 1024-hats[id].0+corrections[id] : hats[id].0
         let eyes = (alt ? sitAltEyeOverlays : sit ? Art.sitEyeOverlays : Art.seatEyeOverlays)[id]
@@ -367,7 +370,7 @@ extension CGContext {
             let (x,y,a,b,color) = eyes.isEmpty ? fallback:eyes[i]
             setStrokeColor(ink("#553333").cgColor)
             setLineWidth(7)
-            if mood == .happy && !eyes.isEmpty {
+            if mood == .happy && !isAnimal && !eyes.isEmpty {
                 paint(color)
                 fillEllipse(in:CGRect(x:x-a-3,y:y-b-3,width:2*a+6,height:2*b+6))
                 move(to:CGPoint(x:x-17,y:y+5))

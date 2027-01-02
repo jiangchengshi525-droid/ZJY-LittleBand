@@ -15,8 +15,8 @@ using System.Collections.Generic;
 [assembly: AssemblyTitle("小小乐队")]
 [assembly: AssemblyDescription("小小乐队 · 生醒糊远亮虎桌面宠物")]
 [assembly: AssemblyProduct("小小乐队")]
-[assembly: AssemblyVersion("6.37.0.0")]
-[assembly: AssemblyFileVersion("6.37.0.0")]
+[assembly: AssemblyVersion("6.37.1.0")]
+[assembly: AssemblyFileVersion("6.37.1.0")]
 
 partial class Band : Window {
  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();

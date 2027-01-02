@@ -683,35 +683,37 @@ partial class Band {
  // Move the complete alternate illustration, including leg masks and eyelids,
  // in one coordinate system. The seated pivot keeps the hips near the ledge.
  static Matrix AltPerformance(int roleId, double strumElapsed, double strumAngle,
-     double bellows, double sing, double mouth, double time) {
+     double bellows, double sing, double mouth, double time, bool free = false) {
+  double x = free ? 627 : 512, y = free ? 1080 : (roleId == 2 ? 650 : 845);
   Matrix pose = Matrix.Identity;
   if (roleId == 0) {
    if (strumElapsed >= .85) return pose;
-   pose.RotateAt(strumAngle * .22, 512, 845);
+   pose.RotateAt(strumAngle * .22, x, y);
    pose.Translate(0, -14 * Math.Sin(Math.PI * Ease(strumElapsed / .32)));
   } else if (roleId == 2) {
    if (Math.Abs(bellows) <= .004) return pose;
-   pose.ScaleAt(1.0 + .045 * bellows, 1, 512, 650);
-   pose.RotateAt(-2.0 * bellows, 512, 650);
+   pose.ScaleAt(1.0 + .045 * bellows, 1, x, y);
+   pose.RotateAt(-2.0 * bellows, x, y);
   } else if (sing > .004 || mouth > .004) {
    double phase = time * 10 + roleId * 1.13;
-   pose.RotateAt(sing * 2.8 * Math.Sin(phase), 512, 845);
+   pose.RotateAt(sing * 2.8 * Math.Sin(phase), x, y);
    pose.Translate(0, -12 * mouth - sing * (8 + 7 * Math.Cos(2 * phase)));
   }
   return pose;
  }
 
  void RenderRoleFrame(DrawingContext g, int roleId, bool sit, double strumElapsed, double strumAngle, double bellows, double sing, double mouth, double blinkClose, bool useAlt = false, double legSwing = 0, double performanceTime = 0, Emote expression = Emote.None) {
+  bool isAnimal = AccessoryForRole(roleId) == AccessoryMode.Animal;
   if(sit) {
    g.PushTransform(sitScale);
    bool alt = useAlt && sitBarAlt[roleId] != null;
    BitmapSource sprite = SittingSprite(roleId,alt);
    bool baked = sprite != null;
    if (!baked) sprite = alt ? sitBarAlt[roleId] : sitBar[roleId];
-   Matrix groove = alt ? AltPerformance(roleId, strumElapsed, strumAngle, bellows, sing, mouth, performanceTime) : Matrix.Identity;
+   Matrix groove = (alt || isAnimal) ? AltPerformance(roleId, strumElapsed, strumAngle, bellows, sing, mouth, performanceTime) : Matrix.Identity;
    if (!groove.IsIdentity) g.PushTransform(new MatrixTransform(groove));
    DrawLivingBackdrop(g,roleId,alt,true,false);
-   bool swing = Math.Abs(legSwing) > .004;
+   bool swing = !isAnimal && Math.Abs(legSwing) > .004;
    if (swing) {
     int key = SwingSteps + (int)Math.Round(Clamp(legSwing) * SwingSteps);
     g.PushClip(kneeBacking);
@@ -722,12 +724,12 @@ partial class Band {
     if (mask != 11) DrawLeg(g, sprite, rightLegMasks[mask], rightTurns[key]);
     g.PushClip(sitUpperClip);
    }
-   if(alt) g.DrawImage(sprite,sitAccRect);
+   if (alt || isAnimal) g.DrawImage(sprite, sitAccRect);
    else if(roleId==0) InstrumentSitBar(g,strumElapsed,strumAngle,sprite);
    else if(roleId==2) ReedsSitBar(g,bellows,sprite);
    else SingerSitBar(g,roleId,sing,mouth,sprite);
    if(swing) g.Pop();
-   if(blinkClose>.015) {
+   if (!isAnimal && blinkClose > .015) {
     if(alt) DrawLids(g,sitAltEyeOverlays[roleId],blinkClose);
     else DrawSitBarBlink(g,roleId,blinkClose);
    }
@@ -741,17 +743,21 @@ partial class Band {
    var set = EnsureAccessoryArt(accessory);
    var sprite = set==null ? null : set.full[roleId];
    bool baked = sprite != null;
+   Matrix groove = isAnimal ? AltPerformance(roleId, strumElapsed, strumAngle, bellows, sing, mouth, performanceTime, true) : Matrix.Identity;
+   if (!groove.IsIdentity) g.PushTransform(new MatrixTransform(groove));
    DrawLivingBackdrop(g,roleId,false,false,false);
    bool tallFree = baked && (accessory == AccessoryMode.Animal || accessory == AccessoryMode.BirthdayStar || accessory == AccessoryMode.Xmas || accessory == AccessoryMode.Party);
-   if(roleId==0) {
+   if (isAnimal) g.DrawImage(sprite ?? full[roleId], tallFree ? tallFreeBox : box);
+   else if(roleId==0) {
     g.DrawImage(sprite ?? full[0], tallFree ? tallFreeBox : box);
     if(strumElapsed<.85) Instrument(g,strumElapsed,strumAngle);
    } else if(roleId==2) Reeds(g,bellows,sprite,tallFree);
    else Singer(g,roleId,sing,mouth,sprite,tallFree);
-   if(blinkClose>.015) DrawSeatBlink(g,roleId,blinkClose);
+   if (!isAnimal && blinkClose > .015) DrawSeatBlink(g,roleId,blinkClose);
    if (!baked) DrawAccessory(g,roleId,false,false,false);
    DrawExpression(g,roleId,seatEyeOverlays[roleId],expression,false,true);
    DrawLivingProps(g,roleId,false,false,false);
+   if (!groove.IsIdentity) g.Pop();
   }
   g.Pop();
  }
@@ -780,7 +786,7 @@ partial class Band {
   double bPos = time >= 0 ? bellowsPos : 0;
   double eKey = (id == 0 && elapsed < 0.85) ? elapsed : 1.0;
   double aKey = (id == 0 && elapsed < 0.85) ? angle : 0.0;
-  bool singingAlt = useAlt && id != 0 && id != 2 && (singEnv > .004 || mouth > .004);
+  bool singingAlt = (useAlt || AccessoryForRole(id) == AccessoryMode.Animal) && (singEnv > .004 || mouth > .004 || elapsed < .85 || Math.Abs(bPos) > .004);
   Emote expression = Expression(null,time);
   if (lastExpression == expression && !singingAlt && time >= 0 && drawn == id && pId == id && pSit == frameIsSit && pAlt == useAlt && pSwing == legSwing &&
       Math.Abs(eKey - pStrum) < 0.0005 && Math.Abs(aKey - pAng) < 0.05 &&
@@ -1602,7 +1608,7 @@ partial class Band {
    EyeOverlay e = eyes.Length==0 ? new EyeOverlay(center + sign*59,free ? 415 : 360,0,0,"#FFDDCE") : eyes[i];
    double x=e.Cx+sign*26, y=e.Cy+38;
    if (mood==Emote.Happy) {
-    if (eyes.Length!=0) {
+    if (eyes.Length!=0 && AccessoryForRole(role)!=AccessoryMode.Animal) {
      g.DrawEllipse(Ink(e.SkinHex),null,new Point(e.Cx,e.Cy),e.Rx+3,e.Ry+3);
      g.PushTransform(new TranslateTransform(e.Cx,e.Cy));
      g.DrawGeometry(null,smilePen,smileArc);

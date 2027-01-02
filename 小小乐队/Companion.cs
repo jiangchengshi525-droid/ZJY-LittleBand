@@ -576,7 +576,7 @@ partial class Band {
     accessoryMode=choice; RefreshAccessory(DateTime.Now); Save(); RefreshTrayMenu();
    },selected ? "#7951AF" : "#F3EDF9",selected ? "#FFFFFF" : "#524363",selected ? "#69429F" : "#E9DDF8");
    ((TextBlock)chip.Child).FontSize=11;
-   chip.ToolTip=new[]{"自动换装","不戴配饰","圣诞帽","新年围巾","生日帽","寿星皇冠（预览）","动物头套（鲨鱼/猫/恐龙/小鸟/猫头鹰/老虎）"}[(int)choice];
+   chip.ToolTip=new[]{"自动换装","不戴配饰","圣诞帽","新年围巾","生日帽","寿星皇冠（预览）","动物塑（鲨鱼/猫/恐龙/小鸟/猫头鹰/老虎）"}[(int)choice];
    strip.Children.Add(chip);
   }
   stack.Children.Add(strip);
@@ -691,6 +691,34 @@ partial class Band {
   while(item is DrawingGroup) item=((DrawingGroup)item).Children[0];
   if(((ImageDrawing)item).ImageSource!=expected) throw new Exception("Sleep accessory " + role);
  }
+ int[] AnimalPixels(int role, bool sit, bool alt, bool active, double blinkAndSwing) {
+  var visual = new DrawingVisual();
+  double power = active ? 1 : 0;
+  using(var g = visual.RenderOpen()) {
+   g.PushTransform(new TranslateTransform(16,48));
+   g.PushTransform(new ScaleTransform(160.0/N,160.0/N));
+   RenderRoleFrame(g,role,sit,active ? .14 : 1.0,14*power,power,power,.92*power,blinkAndSwing,alt,blinkAndSwing,.14);
+   g.Pop();
+   g.Pop();
+  }
+  var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(192,256,96,96,PixelFormats.Pbgra32);
+  bitmap.Render(visual);
+  var pixels = new int[192*256];
+  bitmap.CopyPixels(pixels,192*4,0);
+  if(!Array.Exists(pixels, pixel => (pixel >> 24) != 0))
+   throw new Exception("Empty animal " + role + " sit=" + sit + " alt=" + alt);
+  return pixels;
+ }
+
+ void CheckAnimalPose(int role, bool sit, bool alt) {
+  var idle = AnimalPixels(role,sit,alt,false,0);
+  var active = AnimalPixels(role,sit,alt,true,0);
+  var blinking = AnimalPixels(role,sit,alt,true,1);
+  string pose = role + " sit=" + sit + " alt=" + alt;
+  if(System.Linq.Enumerable.SequenceEqual(idle,active)) throw new Exception("Static animal " + pose);
+  if(!System.Linq.Enumerable.SequenceEqual(active,blinking)) throw new Exception("Human overlay on animal " + pose);
+ }
+
  void CheckCompanionB() {
   var savedAccessory=currentAccessory;
   int savedCount=ensembleCount;
@@ -726,11 +754,21 @@ partial class Band {
     if(mode!=AccessoryMode.None)
      for(int i=0;i<6;i++)
       if(set==null || set.full[i]==null || set.sit[i]==null || set.alt[i]==null) throw new Exception("Missing sprites " + mode + i);
-    using(var g=new DrawingVisual().RenderOpen()) RenderRoleFrame(g,3,true,1,0,0,1,1,0);
     var sprite=set==null ? sitBar[3] : set.sit[3];
-    var layers=singerLayers[sprite];
-    if(layers[0]==null || layers[1]==null || !seen.Add(layers[0]) || !seen.Add(layers[1]))
-     throw new Exception("Shared singer layer cache");
+    if(mode==AccessoryMode.Animal) {
+     for(int r=0;r<6;r++) {
+      CheckAnimalPose(r,true,false);
+      CheckAnimalPose(r,true,true);
+      CheckAnimalPose(r,false,false);
+      if(singerLayers.ContainsKey(set.sit[r]) || singerLayers.ContainsKey(set.alt[r]) || singerLayers.ContainsKey(set.full[r]))
+       throw new Exception("Sliced animal " + r);
+     }
+    } else {
+     using(var g=new DrawingVisual().RenderOpen()) RenderRoleFrame(g,3,true,1,0,0,1,1,0);
+     var layers=singerLayers[sprite];
+     if(layers[0]==null || layers[1]==null || !seen.Add(layers[0]) || !seen.Add(layers[1]))
+      throw new Exception("Shared singer layer cache");
+    }
     SetAccessory(AccessoryMode.None,-1);
     if(set!=null && (seasonal[(int)mode]!=null || singerLayers.ContainsKey(sprite)))
      throw new Exception("Retained seasonal cache " + mode);
@@ -856,7 +894,7 @@ partial class Band {
      if(row>=2) RenderRoleFrame(g,role,true,.15,14,1,1,.92,0);
      else RenderRoleFrame(g,role,true,1,0,0,0,0,0,row==1 && i>=4,0,0,mood);
      g.Pop(); g.Pop();
-     string title=row==5 ? "动物头套" : row==3 || (row==4 && i==0) ? "寿星皇冠" : row>=2 ? "派对帽 · 演奏" : row==0 ? names[i] : new[]{"开心","害羞","气鼓鼓","惊讶","反向 · 圣诞帽","反向 · 围巾"}[i];
+     string title=row==5 ? "动物塑" : row==3 || (row==4 && i==0) ? "寿星皇冠" : row>=2 ? "派对帽 · 演奏" : row==0 ? names[i] : new[]{"开心","害羞","气鼓鼓","惊讶","反向 · 圣诞帽","反向 · 围巾"}[i];
      var text=new FormattedText(title,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,
       new Typeface(uiFont,FontStyles.Normal,FontWeights.SemiBold,FontStretches.Normal),16,Ink("#F6E8FA"),1.0);
      g.DrawText(text,new Point(x-text.Width/2,top+345));
