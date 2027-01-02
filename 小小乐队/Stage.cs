@@ -536,6 +536,16 @@ partial class Band {
  // A baked sprite owns both cached layers, including during ensemble preloading.
  readonly System.Collections.Generic.Dictionary<BitmapSource,BitmapSource[]> singerLayers =
   new System.Collections.Generic.Dictionary<BitmapSource,BitmapSource[]>();
+ bool UseFormArt(int r) {
+  return AccessoryForRole(r)!=AccessoryMode.Animal && IsAltForm(r);
+ }
+ BitmapSource TaskbarSprite(int r,bool alt) {
+  if(UseFormArt(r)) {
+   EnsureAltFormArt();
+   return (alt ? altFormAlt : altFormSit)[r];
+  }
+  return SittingSprite(r,alt) ?? (alt ? sitBarAlt : sitBar)[r];
+ }
  BitmapSource SittingSprite(int r,bool alt) {
   var set=EnsureAccessoryArt(AccessoryForRole(r));
   return set==null ? null : (alt ? set.alt[r] : set.sit[r]);
@@ -682,6 +692,38 @@ partial class Band {
 
  // Move the complete alternate illustration, including leg masks and eyelids,
  // in one coordinate system. The seated pivot keeps the hips near the ledge.
+ BitmapSource[] altFormFull, altFormSit, altFormAlt;
+ void EnsureAltFormArt() {
+  if(altFormFull!=null) return;
+  altFormFull=new BitmapSource[6];
+  altFormSit=new BitmapSource[6];
+  altFormAlt=new BitmapSource[6];
+  for(int r=0;r<6;r++) {
+   altFormFull[r]=ReadArt("petform"+r,0);
+   altFormSit[r]=ReadArt("sitbarform"+r,0);
+   altFormAlt[r]=ReadArt("sitbaraltform"+r,0);
+  }
+ }
+
+ // Alternate vocalists use the existing strum/bellows envelopes. The other
+ // four members already have a sustained singing envelope and syllable pulse.
+ static Matrix FormPerformance(int r,double elapsed,double bellows,double sing,double mouth,double time,bool free) {
+  double power=r==0 ? Ease(elapsed/.09)*(1-Ease((elapsed-.24)/.44)) : r==2 ? Math.Abs(bellows) : sing;
+  Matrix pose=Matrix.Identity;
+  if(power<=.004 && mouth<=.004) return pose;
+  double phase=time*10+r*1.13, tilt, lift;
+  switch(r) {
+   case 1: tilt=1.8*Math.Sin(phase*2); lift=-12*Math.Pow(Math.Sin(phase*1.6),4); break;
+   case 3: tilt=4*Math.Sin(phase*1.5); lift=25*Math.Abs(Math.Sin(phase*1.5)); break;
+   case 4: tilt=6*Math.Sin(phase*1.25); lift=16+12*Math.Cos(phase*2.5); break;
+   case 5: tilt=2.5*Math.Sin(phase*.68); lift=-14*(1-Math.Cos(phase*.68)); break;
+   default: tilt=3.6*Math.Sin(phase); lift=17+10*Math.Cos(phase*2); break;
+  }
+  pose.RotateAt(power*tilt,free ? 627 : 512,free ? 1080 : 845);
+  pose.Translate(0,-power*lift+(r==5 || r==1 ? 8 : -8)*mouth);
+  return pose;
+ }
+
  static Matrix AltPerformance(int roleId, double strumElapsed, double strumAngle,
      double bellows, double sing, double mouth, double time, bool free = false) {
   double x = free ? 627 : 512, y = free ? 1080 : (roleId == 2 ? 650 : 845);
@@ -704,16 +746,17 @@ partial class Band {
 
  void RenderRoleFrame(DrawingContext g, int roleId, bool sit, double strumElapsed, double strumAngle, double bellows, double sing, double mouth, double blinkClose, bool useAlt = false, double legSwing = 0, double performanceTime = 0, Emote expression = Emote.None) {
   bool isAnimal = AccessoryForRole(roleId) == AccessoryMode.Animal;
+  bool form = UseFormArt(roleId);
   if(sit) {
    g.PushTransform(sitScale);
    bool alt = useAlt && sitBarAlt[roleId] != null;
-   BitmapSource sprite = SittingSprite(roleId,alt);
-   bool baked = sprite != null;
-   if (!baked) sprite = alt ? sitBarAlt[roleId] : sitBar[roleId];
-   Matrix groove = (alt || isAnimal) ? AltPerformance(roleId, strumElapsed, strumAngle, bellows, sing, mouth, performanceTime) : Matrix.Identity;
+   BitmapSource sprite = TaskbarSprite(roleId,alt);
+   bool baked = !form && sprite != (alt ? sitBarAlt : sitBar)[roleId];
+   Matrix groove = form ? FormPerformance(roleId,strumElapsed,bellows,sing,mouth,performanceTime,false) :
+    (alt || isAnimal) ? AltPerformance(roleId, strumElapsed, strumAngle, bellows, sing, mouth, performanceTime) : Matrix.Identity;
    if (!groove.IsIdentity) g.PushTransform(new MatrixTransform(groove));
    DrawLivingBackdrop(g,roleId,alt,true,false);
-   bool swing = !isAnimal && Math.Abs(legSwing) > .004;
+   bool swing = !form && !isAnimal && Math.Abs(legSwing) > .004;
    if (swing) {
     int key = SwingSteps + (int)Math.Round(Clamp(legSwing) * SwingSteps);
     g.PushClip(kneeBacking);
@@ -724,7 +767,7 @@ partial class Band {
     if (mask != 11) DrawLeg(g, sprite, rightLegMasks[mask], rightTurns[key]);
     g.PushClip(sitUpperClip);
    }
-   if (alt || isAnimal) g.DrawImage(sprite, sitAccRect);
+   if (form || alt || isAnimal) g.DrawImage(sprite, sitAccRect);
    else if(roleId==0) InstrumentSitBar(g,strumElapsed,strumAngle,sprite);
    else if(roleId==2) ReedsSitBar(g,bellows,sprite);
    else SingerSitBar(g,roleId,sing,mouth,sprite);
@@ -740,14 +783,16 @@ partial class Band {
   } else {
    g.PushTransform(new ScaleTransform(N/1254.0,N/1254.0));
    var accessory = AccessoryForRole(roleId);
-   var set = EnsureAccessoryArt(accessory);
-   var sprite = set==null ? null : set.full[roleId];
-   bool baked = sprite != null;
-   Matrix groove = isAnimal ? AltPerformance(roleId, strumElapsed, strumAngle, bellows, sing, mouth, performanceTime, true) : Matrix.Identity;
+   if(form) EnsureAltFormArt();
+   var set = form ? null : EnsureAccessoryArt(accessory);
+   var sprite = form ? altFormFull[roleId] : set==null ? null : set.full[roleId];
+   bool baked = !form && sprite != null;
+   Matrix groove = form ? FormPerformance(roleId,strumElapsed,bellows,sing,mouth,performanceTime,true) :
+    isAnimal ? AltPerformance(roleId, strumElapsed, strumAngle, bellows, sing, mouth, performanceTime, true) : Matrix.Identity;
    if (!groove.IsIdentity) g.PushTransform(new MatrixTransform(groove));
    DrawLivingBackdrop(g,roleId,false,false,false);
    bool tallFree = baked && (accessory == AccessoryMode.Animal || accessory == AccessoryMode.BirthdayStar || accessory == AccessoryMode.Xmas || accessory == AccessoryMode.Party);
-   if (isAnimal) g.DrawImage(sprite ?? full[roleId], tallFree ? tallFreeBox : box);
+   if (form || isAnimal) g.DrawImage(sprite ?? full[roleId], tallFree ? tallFreeBox : box);
    else if(roleId==0) {
     g.DrawImage(sprite ?? full[0], tallFree ? tallFreeBox : box);
     if(strumElapsed<.85) Instrument(g,strumElapsed,strumAngle);
@@ -786,7 +831,7 @@ partial class Band {
   double bPos = time >= 0 ? bellowsPos : 0;
   double eKey = (id == 0 && elapsed < 0.85) ? elapsed : 1.0;
   double aKey = (id == 0 && elapsed < 0.85) ? angle : 0.0;
-  bool singingAlt = (useAlt || AccessoryForRole(id) == AccessoryMode.Animal) && (singEnv > .004 || mouth > .004 || elapsed < .85 || Math.Abs(bPos) > .004);
+  bool singingAlt = (useAlt || IsAltForm(id) || AccessoryForRole(id) == AccessoryMode.Animal) && (singEnv > .004 || mouth > .004 || elapsed < .85 || Math.Abs(bPos) > .004);
   Emote expression = Expression(null,time);
   if (lastExpression == expression && !singingAlt && time >= 0 && drawn == id && pId == id && pSit == frameIsSit && pAlt == useAlt && pSwing == legSwing &&
       Math.Abs(eKey - pStrum) < 0.0005 && Math.Abs(aKey - pAng) < 0.05 &&
@@ -1566,22 +1611,31 @@ partial class Band {
     table = asleep ? scarfSleep : !sit ? scarfFree : alt ? scarfSitAlt : scarfSit;
     break;
    case AccessoryMode.BirthdayStar:
-    if (!asleep) return;
+    if (!asleep && !IsAltForm(r)) return;
     image = accBStar;
-    table = bstarSleep;
+    table = asleep ? bstarSleep : !sit ? xmasFree : alt ? xmasSitAlt : xmasSit;
     break;
    case AccessoryMode.Party:
-    if (!asleep) return;
+    if (!asleep && !IsAltForm(r)) return;
     image = accParty;
-    table = partySleep;
+    table = asleep ? partySleep : !sit ? xmasFree : alt ? xmasSitAlt : xmasSit;
     break;
    default: return;
   }
   if (image == null) return;
   bool facesRight = asleep ? sleepFacesRight[r] : !sit ? freeFacesRight[r] : (alt ? !defaultFacesRight[r] : defaultFacesRight[r]);
-  double size = table[r,2];
-  g.PushTransform(new TranslateTransform(table[r,0],table[r,1]));
-  g.PushTransform(new RotateTransform(table[r,3]));
+  double size=table[r,2], x=table[r,0], y=table[r,1], tilt=table[r,3];
+  if(!asleep && (image==accParty || image==accBStar)) {
+   // Party hats are narrow. Center the broader crown over the hairline.
+   if(image==accParty) size*=.51;
+   else {
+    x=sit ? (alt ? 1024-bstarSleep[r,0]+altCorrection[r] : bstarSleep[r,0]) : freeCenter[r];
+    tilt*=.4;
+   }
+   y*=.74;
+  }
+  g.PushTransform(new TranslateTransform(x,y));
+  g.PushTransform(new RotateTransform(tilt));
   if (!facesRight) g.PushTransform(new ScaleTransform(-1,1));
   g.DrawImage(image,new Rect(-size/2,-size/2,size,size));
   if (!facesRight) g.Pop();

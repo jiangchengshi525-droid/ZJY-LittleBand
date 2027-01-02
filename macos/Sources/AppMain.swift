@@ -38,6 +38,7 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
         expect(decoded.accessoryMode == .auto && decoded.affection == [0,0,0,0,0,0],"legacy v635 accessory/affection")
         expect(decoded.walkEnabled && decoded.sedentaryEnabled && decoded.nowPlayingEnabled,"legacy v635 toggles")
         try checkLiving(decoded)
+        try checkForms(decoded)
         decoded.accessoryMode = .cny
         decoded.affection[4] = 50
         decoded.walkEnabled = false
@@ -110,7 +111,7 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
         expect(!isFullscreenWindowRect(screen.insetBy(dx:30,dy:0),screenFrame:screen,visibleFrame:visible),"fs inset false")
 
         stage("assets")
-        expect(AssetLibrary.shared.verifyAllLoaded(),"verifyAllLoaded 393")
+        expect(AssetLibrary.shared.verifyAllLoaded(),"verifyAllLoaded 411")
         let suite = "LittleBand.test."+UUID().uuidString
         let db = UserDefaults(suiteName:suite)!
         defer { db.removePersistentDomain(forName:suite) }
@@ -156,19 +157,31 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
         let seat = CGRect(x:170,y:90,width:100,height:100)
         expect(AssetLibrary.shared["acc_bstar"].width == 512,"sleep crown asset")
         func propPixels(_ id:Int,_ row:Int,_ weather:WeatherMode,_ phase:DailyRoutinePhase,
-                        _ hat:AccessoryMode = .none) -> Data {
+                        _ hat:AccessoryMode = .none,form:RoleForm? = nil,elapsed:CGFloat = 2) -> Data {
             stageCtx.clear(CGRect(x:0,y:0,width:440,height:194))
             if row == 3 {
                 stageCtx.drawSleep(id,seat,hat,weather:weather,phase:phase)
             } else {
-                stageCtx.renderRoleFrame(id,sit:row != 2,rect:seat,elapsed:2,angle:0,blink:0,
-                                         useAlt:row == 1,accessory:hat,weather:weather,phase:phase)
+                stageCtx.renderRoleFrame(id,sit:row != 2,rect:seat,elapsed:elapsed,angle:0,blink:0,
+                                         useAlt:row == 1,accessory:hat,weather:weather,phase:phase,form:form)
             }
             return Data(bytes:stageCtx.data!,count:stageCtx.bytesPerRow * stageCtx.height)
         }
         for id in 0..<6 {
             for row in 0..<4 {
                 let plain = propPixels(id,row,.off,.none)
+                if row < 3 {
+                    let form:RoleForm = defaultMemberForms[id] == .vocal ? .instrument : .vocal
+                    let body = propPixels(id,row,.off,.none,form:form)
+                    expect(body != plain && body.contains(where:{ $0 != 0 }),"alternate body")
+                    expect(body != propPixels(id,row,.off,.none,form:form,elapsed:0.14),"form motion")
+                    for hat in [AccessoryMode.party,.birthdayStar,.xmas,.cny] {
+                        let decorated = propPixels(id,row,.off,.none,hat,form:form)
+                        expect(decorated != body && decorated != propPixels(id,row,.off,.none,hat),"form overlay")
+                    }
+                    let animal = propPixels(id,row,.off,.none,.animal)
+                    expect(animal == propPixels(id,row,.off,.none,.animal,form:form),"animal priority")
+                }
                 for weather in [WeatherMode.rain,.cold,.hot] {
                     expect(propPixels(id,row,weather,.none) != plain,"weather prop")
                 }
@@ -246,6 +259,42 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
             try image.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:name))
         }
         stage("done")
+    }
+
+    @MainActor private static func checkForms(_ legacy:BandSettings) throws {
+        stage("dual forms")
+        var settings = legacy
+        expect(settings.memberForm == [.instrument,.vocal,.instrument,.vocal,.vocal,.vocal],"legacy forms")
+        for json in [#"{"memberForm":[0]}"#,#"{"memberForm":[0,1,2,0,0,0]}"#] {
+            let invalid = try JSONDecoder().decode(BandSettings.self,from:Data(json.utf8))
+            expect(invalid.memberForm == defaultMemberForms,"invalid forms")
+        }
+        let synth = SoundSynth()
+        for form in RoleForm.allCases {
+            settings.setGlobalForm(form)
+            let slots = form == .vocal ? [1,1,1,1,1,5] : [0,9,2,10,11,12]
+            for id in 0..<6 {
+                expect(settings.memberForm[id] == form,"global form")
+                expect(synth.soundSlot(for:id,form:form) == slots[id],"role voice")
+            }
+        }
+        settings.resetDefaultForms()
+        expect(settings.memberForm == defaultMemberForms,"form reset")
+        for id in 0..<6 {
+            settings.toggleMemberForm(id)
+            expect(settings.isAltForm(id),"individual form")
+        }
+        let saved = try JSONDecoder().decode(BandSettings.self,from:JSONEncoder().encode(settings))
+        expect(saved.memberForm == settings.memberForm,"saved forms")
+        for slot in 0...12 {
+            if slot >= 6 { expect(synth.soundSlot(for:slot,form:.vocal) == slot,"effect slot") }
+            for k in 0..<(slot >= 9 ? 5 : 1) {
+                let data = synth.wave(slot,k:k)
+                let frames = slot == 6 || slot == 8 ? 33075 : 11025
+                expect(data.count == 44+2*frames && data.starts(with:"RIFF".utf8),"wave header")
+                expect(data.dropFirst(44).contains(where:{ $0 != 0 }) && NSSound(data:data) != nil,"wave samples")
+            }
+        }
     }
 
     @MainActor private static func checkLiving(_ legacy:BandSettings) throws {
@@ -415,7 +464,7 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
             g.fill(CGRect(x:20,y:y,width:1560,height:5))
         }
         for id in 0..<6 {
-            for prefix in ["petcny","sitbarcny","sitbaraltcny","petparty","sitbarparty","sitbaraltparty","petbstar","sitbarbstar","sitbaraltbstar","petanimal","sitbaranimal","sitbaraltanimal"] {
+            for prefix in ["petform","sitbarform","sitbaraltform","petcny","sitbarcny","sitbaraltcny","petparty","sitbarparty","sitbaraltparty","petbstar","sitbarbstar","sitbaraltbstar","petanimal","sitbaranimal","sitbaraltanimal"] {
                 let image = AssetLibrary.shared[prefix+String(id)]
                 let free = prefix.hasPrefix("pet")
                 expect(image.width == (free ? 1254 : 1024) && image.height == (prefix == "petparty" || prefix == "petbstar" || prefix == "petanimal" ? 1400 : free ? 1254 : 1280),prefix+String(id))
@@ -437,22 +486,29 @@ private func expect(_ condition:Bool,_ message:String,line:Int = #line) {
     }
 
     @MainActor private static func facingCheck() throws {
-        let g = CGContext(data:nil,width:1600,height:720,bitsPerComponent:8,bytesPerRow:6400,
+        let g = CGContext(data:nil,width:1600,height:1080,bitsPerComponent:8,bytesPerRow:6400,
                           space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
-        g.translateBy(x:0,y:720)
+        g.translateBy(x:0,y:1080)
         g.scaleBy(x:1,y:-1)
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext:g,flipped:true)
         g.paint("#FFFDFC")
-        g.fill(CGRect(x:0,y:0,width:1600,height:720))
+        g.fill(CGRect(x:0,y:0,width:1600,height:1080))
         g.paint("#F4EAF9")
         g.fill(CGRect(x:0,y:360,width:1600,height:360))
+        g.paint("#EEEAF9")
+        g.fill(CGRect(x:0,y:720,width:1600,height:245))
+        g.paint("#302C43")
+        g.fill(CGRect(x:0,y:965,width:1600,height:115))
         for y in [CGFloat(245),580] {
             g.paint("#DFD1E9")
             g.fill(CGRect(x:20,y:y,width:1560,height:5))
         }
         for i in 0..<6 {
+            let form:RoleForm = defaultMemberForms[i] == .vocal ? .instrument : .vocal
+            g.renderRoleFrame(i,sit:true,rect:CGRect(x:30+260*i,y:767,width:240,height:300),
+                              elapsed:0.14,angle:0,blink:0,form:form)
             let id = defaultOrder[i]
             let right = FacingMode.smart.facesRight(seat:i,count:6,midX:0,screenMidX:0)
             expect(right == (i < 3),"facingCheck inward \(i)")

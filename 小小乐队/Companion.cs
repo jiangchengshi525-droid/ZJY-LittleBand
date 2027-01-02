@@ -691,7 +691,7 @@ partial class Band {
   while(item is DrawingGroup) item=((DrawingGroup)item).Children[0];
   if(((ImageDrawing)item).ImageSource!=expected) throw new Exception("Sleep accessory " + role);
  }
- int[] AnimalPixels(int role, bool sit, bool alt, bool active, double blinkAndSwing) {
+ int[] PosePixels(int role, bool sit, bool alt, bool active, double blinkAndSwing) {
   var visual = new DrawingVisual();
   double power = active ? 1 : 0;
   using(var g = visual.RenderOpen()) {
@@ -706,14 +706,88 @@ partial class Band {
   var pixels = new int[192*256];
   bitmap.CopyPixels(pixels,192*4,0);
   if(!Array.Exists(pixels, pixel => (pixel >> 24) != 0))
-   throw new Exception("Empty animal " + role + " sit=" + sit + " alt=" + alt);
+   throw new Exception("Empty pose " + role + " sit=" + sit + " alt=" + alt);
   return pixels;
  }
 
+ void CheckDualForms() {
+  routine=Routine.None;
+  activeWeather=WeatherMode.Off;
+  string legacy=System.IO.File.ReadAllText(prefs);
+  foreach(string invalid in new[]{"highFives=1","memberForm=0,1","memberForm=0,0,2,0,0,0"}) {
+   System.IO.File.WriteAllText(StatePath,invalid);
+   memberForm[0]=RoleForm.Vocal;
+   Load636();
+   Require636(System.Linq.Enumerable.SequenceEqual(memberForm,defaultMemberForms),"legacy forms");
+  }
+  SetAccessory(AccessoryMode.Animal,-1);
+  for(int r=0;r<6;r++) {
+   var animal=PosePixels(r,true,false,true,0);
+   ToggleMemberForm(r);
+   Require636(System.Linq.Enumerable.SequenceEqual(animal,PosePixels(r,true,false,true,1)),"animal priority");
+  }
+  SetAccessory(AccessoryMode.None,-1);
+  SetGlobalForm(RoleForm.Vocal);
+  for(int r=0;r<6;r++) Require636(memberForm[r]==RoleForm.Vocal && SoundSlotForRole(r)==(r==5 ? 5 : 1),"vocal");
+  SetGlobalForm(RoleForm.Instrument);
+  for(int r=0;r<6;r++) Require636(memberForm[r]==RoleForm.Instrument && SoundSlotForRole(r)==new[]{0,9,2,10,11,12}[r],"instrument");
+  for(int slot=0;slot<=12;slot++) {
+   Require636(slot<6 || SoundSlotForRole(slot)==slot,"effect");
+   for(int k=0;k<5;k++) {
+    EnsureClip(slot,k);
+    byte[] wav=clips[slot,k];
+    Require636(BitConverter.ToInt32(wav,0)==0x46464952 && BitConverter.ToInt32(wav,40)==wav.Length-44 &&
+     Array.FindIndex(wav,44,b=>b!=0)>=44,"wave "+slot);
+   }
+  }
+  ResetDefaultForms();
+  for(int r=0;r<6;r++) {
+   Require636(!IsAltForm(r),"reset");
+   ToggleMemberForm(r);
+  }
+  defaultMemberForms.CopyTo(memberForm,0);
+  Load636();
+  Require636(System.IO.File.ReadAllText(prefs)==legacy,"legacy prefs changed");
+  EnsureAltFormArt();
+  var sheet=new DrawingVisual();
+  using(var g=sheet.RenderOpen()) {
+   g.DrawRectangle(Ink("#EEEAF9"),null,new Rect(0,0,1600,380));
+   g.DrawRectangle(Ink("#302C43"),null,new Rect(0,239,1600,141));
+   for(int r=0;r<6;r++) {
+    Require636(IsAltForm(r),"toggle persistence");
+    foreach(var image in new[]{altFormFull[r],altFormSit[r],altFormAlt[r]}) {
+     bool free=image==altFormFull[r];
+     Require636(image!=null && image.PixelWidth==(free ? 1254 : 1024) && image.PixelHeight==(free ? 1254 : 1280),"form dimensions");
+     bool alt=image==altFormAlt[r];
+     SetAccessory(AccessoryMode.None,-1);
+     var plain=PosePixels(r,!free,alt,false,0);
+     Require636(!System.Linq.Enumerable.SequenceEqual(plain,PosePixels(r,!free,alt,true,0)),"form motion");
+     if(r!=1) Require636(!System.Linq.Enumerable.SequenceEqual(plain,PosePixels(r,!free,alt,false,1)),"form blink "+r);
+     Require636(!singerLayers.ContainsKey(image),"sliced form");
+     foreach(var hat in new[]{AccessoryMode.Xmas,AccessoryMode.Cny,AccessoryMode.Party,AccessoryMode.BirthdayStar}) {
+      SetAccessory(hat,-1);
+      Require636(!System.Linq.Enumerable.SequenceEqual(plain,PosePixels(r,!free,alt,false,0)),"form overlay "+hat);
+     }
+    }
+    SetAccessory(AccessoryMode.None,-1);
+    g.PushTransform(new TranslateTransform((r+.5)*1600/6-122,239-244*845.0/1024));
+    g.PushTransform(new ScaleTransform(244.0/N,244.0/N));
+    RenderRoleFrame(g,r,true,.14,14,1,1,.9,0,false,0,.14);
+    g.Pop(); g.Pop();
+   }
+  }
+  var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap(1600,380,96,96,PixelFormats.Pbgra32);
+  bmp.Render(sheet);
+  var enc=new System.Windows.Media.Imaging.PngBitmapEncoder();
+  enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+  using(var f=System.IO.File.Create("dual_form_check.png")) enc.Save(f);
+  ResetDefaultForms();
+ }
+
  void CheckAnimalPose(int role, bool sit, bool alt) {
-  var idle = AnimalPixels(role,sit,alt,false,0);
-  var active = AnimalPixels(role,sit,alt,true,0);
-  var blinking = AnimalPixels(role,sit,alt,true,1);
+  var idle = PosePixels(role,sit,alt,false,0);
+  var active = PosePixels(role,sit,alt,true,0);
+  var blinking = PosePixels(role,sit,alt,true,1);
   string pose = role + " sit=" + sit + " alt=" + alt;
   if(System.Linq.Enumerable.SequenceEqual(idle,active)) throw new Exception("Static animal " + pose);
   if(!System.Linq.Enumerable.SequenceEqual(active,blinking)) throw new Exception("Human overlay on animal " + pose);

@@ -6,7 +6,7 @@ $files=@(Get-ChildItem '../音乐桌宠六人组/*.png' | Sort-Object Name)
 if($files.Count -ne 6){throw 'Expected six PNGs'}
 $res=for($i=0;$i -lt 6;$i++){"/resource:$($files[$i].FullName),pet$i"}
 for($i=0;$i -lt 6;$i++){
- foreach($pair in @('盘腿动物,petanimal','坐栏动物,sitbaranimal','坐栏动物反,sitbaraltanimal','盘腿寿星,petbstar','坐栏寿星,sitbarbstar','坐栏寿星反,sitbaraltbstar','盘腿派对,petparty','坐栏派对,sitbarparty','坐栏派对反,sitbaraltparty','盘腿围巾,petcny','坐栏围巾,sitbarcny','坐栏围巾反,sitbaraltcny','盘腿圣诞,petxmas','拎起,lift','坐栏,sitbar','坐栏反,sitbaralt','坐栏圣诞,sitbarxmas','坐栏圣诞反,sitbaraltxmas','打盹,sleep','顶趴,peektop','左趴,peekleft','右趴,peekright')){
+ foreach($pair in @('盘腿形态,petform','坐栏形态,sitbarform','坐栏形态反,sitbaraltform','盘腿动物,petanimal','坐栏动物,sitbaranimal','坐栏动物反,sitbaraltanimal','盘腿寿星,petbstar','坐栏寿星,sitbarbstar','坐栏寿星反,sitbaraltbstar','盘腿派对,petparty','坐栏派对,sitbarparty','坐栏派对反,sitbaraltparty','盘腿围巾,petcny','坐栏围巾,sitbarcny','坐栏围巾反,sitbaraltcny','盘腿圣诞,petxmas','拎起,lift','坐栏,sitbar','坐栏反,sitbaralt','坐栏圣诞,sitbarxmas','坐栏圣诞反,sitbaraltxmas','打盹,sleep','顶趴,peektop','左趴,peekleft','右趴,peekright')){
   $dir,$tag=$pair.Split(',')
   $path="../$dir/$i.png"
   if(!(Test-Path -LiteralPath $path -PathType Leaf)){throw "角色 $i 缺少停靠插画 $path"}

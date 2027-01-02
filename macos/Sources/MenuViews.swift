@@ -19,6 +19,33 @@ private func avatar(_ id:Int,_ size:CGFloat) -> some View {
         .resizable().scaledToFit().frame(width:size,height:size)
         .background(Color(nsColor:ink(tones[id]))).clipShape(RoundedRectangle(cornerRadius:13))
 }
+private struct FormControls:View {
+    @ObservedObject var app:AppController
+    var body:some View {
+        VStack(spacing:2) {
+            HStack(spacing:2) {
+                Button { app.settings.setGlobalForm(.vocal) } label: { cell("全员主唱",90) }
+                Button { app.settings.setGlobalForm(.instrument) } label: { cell("全员乐器",90) }
+                Button { app.settings.resetDefaultForms() } label: { cell("默认",90) }
+            }.background(Color(nsColor:ink("#F6F0FC"))).clipShape(RoundedRectangle(cornerRadius:8))
+            HStack(spacing:2) {
+                ForEach(app.settings.order,id:\.self) { id in
+                    Button { app.settings.toggleMemberForm(id) } label: {
+                        cell(names[id] + (app.settings.memberForm[id] == .vocal ? "麦" : instrumentLabels[id]),
+                             44,app.settings.isAltForm(id))
+                    }
+                }
+            }
+        }.buttonStyle(.plain)
+    }
+    private func cell(_ text:String,_ width:CGFloat,_ custom:Bool = false) -> some View {
+        Text(text).lineLimit(1).frame(width:width,height:24)
+            .foregroundColor(custom ? purple : Color(nsColor:ink("#44354F")))
+            .background(custom ? Color(nsColor:ink("#E4D6FF")) : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius:8)).contentShape(Rectangle())
+    }
+}
+
 private struct Controls:View {
     @ObservedObject var app:AppController
     var body:some View {
@@ -71,6 +98,7 @@ private struct Controls:View {
                     }.buttonStyle(.plain)
                 }
             }
+            FormControls(app:app)
             HStack {
                 if app.pomoState == .off {
                     Button("🍅 专注 25分钟") { app.startPomoFocus() }

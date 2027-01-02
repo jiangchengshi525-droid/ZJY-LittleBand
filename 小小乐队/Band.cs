@@ -15,8 +15,8 @@ using System.Collections.Generic;
 [assembly: AssemblyTitle("小小乐队")]
 [assembly: AssemblyDescription("小小乐队 · 生醒糊远亮虎桌面宠物")]
 [assembly: AssemblyProduct("小小乐队")]
-[assembly: AssemblyVersion("6.37.2.0")]
-[assembly: AssemblyFileVersion("6.37.2.0")]
+[assembly: AssemblyVersion("6.38.0.0")]
+[assembly: AssemblyFileVersion("6.38.0.0")]
 
 partial class Band : Window {
  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -210,6 +210,8 @@ partial class Band : Window {
   activeNotes = 0;
  }
 
+ static readonly string[] noteColors = { "#E30719","#E94D96","#003892","#F3C62F","#00C73E","#E5C700" };
+ readonly bool[] secondNote = new bool[6];
  void SpawnNote(double t, int role = -1, double originX = double.NaN) {
   int r = role >= 0 ? role : id;
   for (int i = 0; i < notePool.Length; i++) {
@@ -221,7 +223,9 @@ partial class Band : Window {
    n.roleId = r;
    n.originX = double.IsNaN(originX) ? side * 0.69 : originX;
    n.view.Text = random.Next(2) == 0 ? "♪" : "♫";
-   n.view.Foreground = Ink(random.Next(3) == 0 ? "#FFB735" : colors[r]);
+   n.view.Foreground = Ink(secondNote[r] && r==2 ? "#7EB8FF" :
+    secondNote[r] && r==4 ? "#34CCFF" : noteColors[r]);
+   secondNote[r] = !secondNote[r];
    n.view.Opacity = 0;
    n.view.Visibility = Visibility.Visible;
    activeNotes++;
@@ -998,7 +1002,7 @@ partial class Band : Window {
    int r=pet.id;
    bool alt=bar && UseAltSit(r,pet.WantRight(r,pet.FacingSeat(r),pet.ensembleCount,
     x+pet.Width/2 < work.Left+work.Width/2));
-   ImageSource source=bar ? (pet.SittingSprite(r,alt) ?? (alt ? pet.sitBarAlt[r] : pet.sitBar[r]))
+   ImageSource source=bar ? pet.TaskbarSprite(r,alt)
     : top ? pet.peekTopArt[r] : left ? pet.peekLeftArt[r] : pet.peekRightArt[r];
    Rect local=new Rect(gx-bounds.X,gy-bounds.Y,lx-bounds.X,ly-bounds.Y);
    if(lastSource==source && lastWidth==w && lastLocal==local) return bounds;
@@ -1427,22 +1431,45 @@ partial class Band : Window {
    if(mode==DockMode.Taskbar) {
     var savedAccessory=currentAccessory;
     var savedFacing=memberFacing[id];
-    foreach(var modeToTest in new[]{AccessoryMode.None,AccessoryMode.Xmas,AccessoryMode.Cny,AccessoryMode.Party,AccessoryMode.BirthdayStar,AccessoryMode.Animal}) {
-     SetAccessory(modeToTest,currentBirthdayRole);
+    var savedForm=memberForm[id];
+    int savedBirthday=currentBirthdayRole;
+    try {
+     foreach(var modeToTest in new[]{AccessoryMode.None,AccessoryMode.Xmas,AccessoryMode.Cny,AccessoryMode.Party,AccessoryMode.BirthdayStar,AccessoryMode.Animal}) {
+      SetAccessory(modeToTest,currentBirthdayRole);
+      memberFacing[id]=savedFacing;
+      var set=EnsureAccessoryArt(AccessoryForRole(id));
+      var normal=set==null ? sitBar : set.sit;
+      var alternate=set==null ? sitBarAlt : set.alt;
+      surface.Place(this,mode,work,x-50,y);
+      if(ghost.Source!=normal[id]) throw new Exception("Snap smart right");
+      surface.Place(this,mode,work,x+50,y);
+      if(ghost.Source!=alternate[id]) throw new Exception("Snap smart left");
+      memberFacing[id]=FacingMode.Left;
+      surface.Place(this,mode,work,x-50,y);
+      if(ghost.Source!=alternate[id]) throw new Exception("Snap member facing");
+     }
+     Require636(altFormFull==null && altFormSit==null && altFormAlt==null,"premature form load");
+     memberForm[id]=defaultMemberForms[id]==RoleForm.Vocal ? RoleForm.Instrument : RoleForm.Vocal;
+     Require636(IsAltForm(id),"snap alternate form setup");
+     foreach(var accessory in new[]{AccessoryMode.Animal,AccessoryMode.None,AccessoryMode.Xmas}) {
+      SetAccessory(accessory,-1);
+      foreach(bool alt in new[]{false,true}) {
+       memberFacing[id]=defaultFacesRight[id]!=alt ? FacingMode.Right : FacingMode.Left;
+       surface.Place(this,mode,work,x,y);
+       if(accessory==AccessoryMode.Animal) {
+        Require636(altFormFull==null && altFormSit==null && altFormAlt==null,"animal loaded form sprites");
+        var animal=EnsureAccessoryArt(accessory);
+        Require636(ghost.Source==(alt ? animal.alt : animal.sit)[id],"snap animal priority");
+       } else {
+        Require636(ghost.Source!=null && ghost.Source==(alt ? altFormAlt : altFormSit)[id],"snap form facing");
+       }
+      }
+     }
+    } finally {
+     memberForm[id]=savedForm;
      memberFacing[id]=savedFacing;
-     var set=EnsureAccessoryArt(AccessoryForRole(id));
-     var normal=set==null ? sitBar : set.sit;
-     var alternate=set==null ? sitBarAlt : set.alt;
-     surface.Place(this,mode,work,x-50,y);
-     if(ghost.Source!=normal[id]) throw new Exception("Snap smart right");
-     surface.Place(this,mode,work,x+50,y);
-     if(ghost.Source!=alternate[id]) throw new Exception("Snap smart left");
-     memberFacing[id]=FacingMode.Left;
-     surface.Place(this,mode,work,x-50,y);
-     if(ghost.Source!=alternate[id]) throw new Exception("Snap member facing");
+     SetAccessory(savedAccessory,savedBirthday);
     }
-    memberFacing[id]=savedFacing;
-    SetAccessory(savedAccessory,currentBirthdayRole);
    }
    Rect rect=surface.Place(this,mode,work,x,y);
    if(((TextBlock)((Border)surface.Children[2]).Child).Text!=new[]{"坐这里","顶缘探头","左缘探头","右缘探头"}[i])
@@ -1592,6 +1619,7 @@ partial class Band : Window {
   CheckCompanionB();
   CheckTools(trayShot);
   CheckLiving();
+  CheckDualForms();
  }
 
  [STAThread] static int Main(string[] args) {

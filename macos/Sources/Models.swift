@@ -21,6 +21,15 @@ enum DockMode: String, Codable, CaseIterable {
         }
     }
 }
+enum RoleForm: Int, Codable, CaseIterable { case vocal = 0, instrument = 1 }
+let defaultMemberForms:[RoleForm] = [.instrument,.vocal,.instrument,.vocal,.vocal,.vocal]
+let instrumentLabels = ["琴","词","琴","鼓","琴","贝"]
+func noteColor(_ id:Int, second:Bool) -> String {
+    if second && id == 2 { return "#7EB8FF" }
+    if second && id == 4 { return "#34CCFF" }
+    return ["#E30719","#E94D96","#003892","#F3C62F","#00C73E","#E5C700"][id]
+}
+
 enum FacingMode: Int, Codable, CaseIterable {
     case smart = 0, left = 1, right = 2
     var label:String { ["智能朝向","朝左","朝右"][rawValue] }
@@ -80,6 +89,13 @@ struct BandSettings: Codable {
     var current = 0, side: CGFloat = 180, sound = true, order = defaultOrder
     var dockMode = DockMode.taskbar, ensembleCount = 1, point: CGPoint?
     var facingMode: FacingMode = .smart
+    var memberForm = defaultMemberForms
+    func isAltForm(_ id:Int) -> Bool { memberForm[id] != defaultMemberForms[id] }
+    mutating func setGlobalForm(_ form:RoleForm) { memberForm = Array(repeating:form,count:6) }
+    mutating func resetDefaultForms() { memberForm = defaultMemberForms }
+    mutating func toggleMemberForm(_ id:Int) {
+        memberForm[id] = memberForm[id] == .vocal ? .instrument : .vocal
+    }
     var memberFacing = Array(repeating: FacingMode.smart, count: 6)
 
     func effectiveFacing(for id:Int) -> FacingMode {
@@ -105,6 +121,9 @@ struct BandSettings: Codable {
         order = try c.decodeIfPresent([Int].self, forKey:.order) ?? order
         dockMode = try c.decodeIfPresent(DockMode.self, forKey:.dockMode) ?? dockMode
         ensembleCount = try c.decodeIfPresent(Int.self, forKey:.ensembleCount) ?? ensembleCount
+        if let forms = try? c.decodeIfPresent([RoleForm].self,forKey:.memberForm), forms.count == 6 {
+            memberForm = forms
+        }
         if let modes = try? c.decode([FacingMode].self,forKey:.memberFacing), modes.count == 6 {
             memberFacing = modes
         }
@@ -193,7 +212,7 @@ final class AssetLibrary {
         for i in 0..<6 {
             let file = pets.first { $0.hasPrefix("0\(i+1)-") && $0.hasSuffix(".png") }!
             load("pet\(i)", "音乐桌宠六人组/"+String(file.dropLast(4)))
-            for (key,dir) in ["petanimal":"盘腿动物","sitbaranimal":"坐栏动物","sitbaraltanimal":"坐栏动物反","petbstar":"盘腿寿星","sitbarbstar":"坐栏寿星","sitbaraltbstar":"坐栏寿星反","petparty":"盘腿派对","sitbarparty":"坐栏派对","sitbaraltparty":"坐栏派对反","petcny":"盘腿围巾","sitbarcny":"坐栏围巾","sitbaraltcny":"坐栏围巾反","petxmas":"盘腿圣诞","sitbar":"坐栏","sitbaralt":"坐栏反","sitbarxmas":"坐栏圣诞","sitbaraltxmas":"坐栏圣诞反","sleep":"打盹","peektop":"顶趴","peekleft":"左趴","peekright":"右趴",
+            for (key,dir) in ["petform":"盘腿形态","sitbarform":"坐栏形态","sitbaraltform":"坐栏形态反","petanimal":"盘腿动物","sitbaranimal":"坐栏动物","sitbaraltanimal":"坐栏动物反","petbstar":"盘腿寿星","sitbarbstar":"坐栏寿星","sitbaraltbstar":"坐栏寿星反","petparty":"盘腿派对","sitbarparty":"坐栏派对","sitbaraltparty":"坐栏派对反","petcny":"盘腿围巾","sitbarcny":"坐栏围巾","sitbaraltcny":"坐栏围巾反","petxmas":"盘腿圣诞","sitbar":"坐栏","sitbaralt":"坐栏反","sitbarxmas":"坐栏圣诞","sitbaraltxmas":"坐栏圣诞反","sleep":"打盹","peektop":"顶趴","peekleft":"左趴","peekright":"右趴",
                               "lift":"拎起","stand":"站姿","side":"侧走","sideb":"侧走B","walk":"接班","look":"回头"] {
                 load(key+String(i),dir+"/\(i)")
             }
@@ -213,7 +232,7 @@ final class AssetLibrary {
         return image
     }
     func verifyAllLoaded() -> Bool {
-        cache.count == 393 && cache.values.allSatisfy { $0.width > 0 && $0.height > 0 }
+        cache.count == 411 && cache.values.allSatisfy { $0.width > 0 && $0.height > 0 }
     }
 }
 

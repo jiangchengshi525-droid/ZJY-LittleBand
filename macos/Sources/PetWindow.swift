@@ -23,6 +23,7 @@ final class SnapPreviewWindow:PetWindow {
         view.phase = companion.app.living.phase
         view.accessory = companion.accessory
         view.birthdayId = companion.birthdayId
+        view.form = companion.app.settings.memberForm[id]
         view.useAlt = alt; view.mode = landing.mode; view.id = id
         place(landing.rect,padding:50); orderFrontRegardless(); view.needsDisplay = true
     }
@@ -32,11 +33,12 @@ class Canvas:NSView {
     var weather = WeatherMode.off, phase = DailyRoutinePhase.none
     var birthdayId = -1
     var accessory = AccessoryMode.none, mood = Emote.none
+    var form:RoleForm?
     var useAlt = false
     var id = 0, mode = DockMode.free
     func drawRole(_ g:CGContext,_ r:CGRect,_ elapsed:CGFloat = 10,_ angle:CGFloat = 0,_ blink:CGFloat = 0,_ direction:CGFloat = 1,_ kick:CGFloat = 0) {
         if mode == .free || mode == .taskbar {
-            g.renderRoleFrame(id,sit:mode == .taskbar,rect:r,elapsed:elapsed,angle:angle,blink:blink,direction:direction,useAlt:useAlt,legSwing:kick,accessory:accessory,birthdayId:birthdayId,mood:mood,weather:weather,phase:phase)
+            g.renderRoleFrame(id,sit:mode == .taskbar,rect:r,elapsed:elapsed,angle:angle,blink:blink,direction:direction,useAlt:useAlt,legSwing:kick,accessory:accessory,birthdayId:birthdayId,mood:mood,weather:weather,phase:phase,form:form)
         } else {
             g.layer {
                 g.turn(0.22*angle,r.midX,r.midY)
@@ -44,9 +46,9 @@ class Canvas:NSView {
             }
         }
     }
-    func label(_ text:String,_ x:CGFloat,_ y:CGFloat,_ size:CGFloat = 14,_ bubble:Bool = true) {
+    func label(_ text:String,_ x:CGFloat,_ y:CGFloat,_ size:CGFloat = 14,_ bubble:Bool = true,_ tint:String? = nil) {
         let a = NSAttributedString(string:text,attributes:[.font:NSFont.boldSystemFont(ofSize:size),
-            .foregroundColor:ink(bubble ? "#7644BF":colors[id])])
+            .foregroundColor:ink(tint ?? (bubble ? "#7644BF":colors[id]))])
         let sz = a.size(); let r = CGRect(origin:CGPoint(x:x-sz.width/2,y:y),size:sz)
         if bubble {
             ink("#FFFDFC").setFill()
@@ -174,7 +176,12 @@ final class PetCanvas:Canvas {
         }
         return pose
     }
-    var notes = [CGFloat]()
+    var notes = [(start:CGFloat,color:String)]()
+    private var secondNote = Array(repeating:false,count:6)
+    func spawnNote(_ time:CGFloat) {
+        notes.append((time,noteColor(id,second:secondNote[id])))
+        secondNote[id].toggle()
+    }
     var down:CGPoint?, pressed:CGFloat = 0, lifting = false, hover = false
     var angle:CGFloat = 0, velocity:CGFloat = 0, lastX:CGFloat = 0, direction:CGFloat = 1
     var failed = false, rejected = false
@@ -221,7 +228,7 @@ final class PetCanvas:Canvas {
             let p = NSEvent.mouseLocation
             let landing = predictSnap(p,app.area(p),app.settings.side)
             app.drop(self,p,landing.mode)
-        } else { headPat(); app.synth.play(id) }
+        } else { headPat(); app.synth.play(id,form:app.settings.memberForm[id]) }
     }
     override func rightMouseDown(with event:NSEvent) {
         guard down == nil, !lifting else { return }
@@ -376,16 +383,16 @@ final class PetCanvas:Canvas {
             for i in 0..<3 {
                 let u = celebration-CGFloat(i)*0.12
                 guard u >= 0 && u < 1 else { continue }
-                let tint = ink(colors[(id+i)%colors.count]).withAlphaComponent(1-u*u)
+                let tint = ink(noteColor(id,second:i%2 == 1)).withAlphaComponent(1-u*u)
                 let note = NSAttributedString(string:i == 1 ? "♫":"♪",attributes:[
                     .foregroundColor:tint,.font:NSFont.boldSystemFont(ofSize:22)])
                 let x = r.midX-8 + CGFloat(i-1)*(18+42*u)
                 note.draw(at:CGPoint(x:x,y:r.minY+26-100*u))
             }
         }
-        for n in notes where n <= t {
+        for (n,color) in notes where n <= t {
             let u = t-n
-            label(Int(n*10)%2 == 0 ? "♪":"♫",r.midX+sin(n*13)*40,r.midY-100*u,24,false)
+            label(Int(n*10)%2 == 0 ? "♪":"♫",r.midX+sin(n*13)*40,r.midY-100*u,24,false,color)
         }
         if e < 1.75 {
             label(rejected ? "这个吃不动呀…" : (failed ? "部分项目未能移入，请检查废纸篓":"咔嚓吃掉啦～已放进废纸篓"),r.midX,top)

@@ -45,10 +45,34 @@ partial class Band {
   try { return Uri.EscapeDataString(value); }
   catch(UriFormatException) { return ""; }
  }
+ enum RoleForm { Vocal = 0, Instrument = 1 }
+ static readonly RoleForm[] defaultMemberForms = {
+  RoleForm.Instrument, RoleForm.Vocal, RoleForm.Instrument, RoleForm.Vocal, RoleForm.Vocal, RoleForm.Vocal
+ };
+ readonly RoleForm[] memberForm = (RoleForm[])defaultMemberForms.Clone();
+ bool IsAltForm(int r) { return memberForm[r] != defaultMemberForms[r]; }
+ void SetGlobalForm(RoleForm form) {
+  for(int r=0;r<6;r++) memberForm[r]=form;
+  FormsChanged();
+ }
+ void ResetDefaultForms() {
+  defaultMemberForms.CopyTo(memberForm,0);
+  FormsChanged();
+ }
+ void ToggleMemberForm(int r) {
+  memberForm[r]=memberForm[r]==RoleForm.Vocal ? RoleForm.Instrument : RoleForm.Vocal;
+  FormsChanged();
+ }
+ void FormsChanged() {
+  Save636();
+  RefreshFacingVisuals();
+  RefreshTrayMenu();
+ }
  void Save636() {
   if(measuring) return;
   try {
    var lines=new List<string>{
+    "memberForm="+string.Join(",",Array.ConvertAll(memberForm,m=>((int)m).ToString())),
     "manualWeather="+manualWeather,"autoWeatherEnabled="+autoWeatherEnabled,
     "offWorkAutoEnabled="+offWorkAutoEnabled,"offWorkHour="+offWorkHour,"offWorkMinute="+offWorkMinute,
     "lastOffWorkDate="+lastOffWorkDate,"lastWeatherDate="+lastWeatherDate,
@@ -63,6 +87,7 @@ partial class Band {
   } catch(IOException) {} catch(UnauthorizedAccessException) {}
  }
  void Load636() {
+  defaultMemberForms.CopyTo(memberForm,0);
   if(!File.Exists(StatePath)) return;
   var data=new Dictionary<string,string>();
   try {
@@ -73,6 +98,9 @@ partial class Band {
   } catch(IOException) { return; } catch(UnauthorizedAccessException) { return; }
   Func<string,string> get=k=>data.ContainsKey(k)?data[k]:"";
   Func<string,int> count=delegate(string k) { int n; return int.TryParse(get(k),out n)?Math.Max(0,n):0; };
+  var forms=get("memberForm").Split(',');
+  if(forms.Length==6 && Array.TrueForAll(forms,v=>v=="0" || v=="1"))
+   for(int r=0;r<6;r++) memberForm[r]=forms[r]=="1" ? RoleForm.Instrument : RoleForm.Vocal;
   WeatherMode m;
   manualWeather=activeWeather=Enum.TryParse(get("manualWeather"),out m) && Enum.IsDefined(typeof(WeatherMode),m)?m:WeatherMode.Off;
   autoWeatherEnabled=get("autoWeatherEnabled")=="True";

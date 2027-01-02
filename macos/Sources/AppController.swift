@@ -21,7 +21,7 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
             if s.current != oldValue.current || s.order != oldValue.order ||
                 s.ensembleCount != oldValue.ensembleCount || s.side != oldValue.side ||
                 s.dockMode != oldValue.dockMode || s.point != oldValue.point ||
-                s.memberFacing != oldValue.memberFacing || s.facingMode != oldValue.facingMode ||
+                s.memberForm != oldValue.memberForm || s.memberFacing != oldValue.memberFacing || s.facingMode != oldValue.facingMode ||
                 s.nowPlayingEnabled != oldValue.nowPlayingEnabled || s.walkEnabled != oldValue.walkEnabled {
                 layout()
             }
@@ -228,6 +228,7 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
                 pet.circles = Circles()
             }
             pet.id = role
+            pet.form = settings.memberForm[role]
             var p = CGPoint(x:screen.midX+gap*(CGFloat(i)-CGFloat(count-1)/2),y:screen.midY)
             if count == 1, let saved = s.point, NSScreen.screens.contains(where:{ $0.frame.contains(saved) }) { p = saved }
             var mode = s.dockMode
@@ -298,8 +299,8 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
             pet.lastInteract = time
         }
         turn += 1
-        solo.notes.append(time)
-        synth.play(solo.id)
+        solo.spawnNote(time)
+        synth.play(solo.id,form:settings.memberForm[solo.id])
     }
     func startPomoFocus(minutes:Int = 25) {
         startTimer(.focus,minutes,ProcessInfo.processInfo.systemUptime)
@@ -410,7 +411,7 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
         }
         if now >= nextNote {
             nextNote = now+0.45
-            pets[musicTurn % settings.ensembleCount].notes.append(time)
+            pets[musicTurn % settings.ensembleCount].spawnNote(time)
             musicTurn += 1
         }
     }
@@ -465,7 +466,7 @@ func isFullscreenWindowRect(_ winRect:CGRect, screenFrame:CGRect, visibleFrame:C
             pet.updateIdle()
             let hit = pet.interactionRect.contains(NSEvent.mouseLocation)
             pet.panel.ignoresMouseEvents = pass || (pet.down == nil && !hit)
-            pet.notes.removeAll { time-$0 > 1 }
+            pet.notes.removeAll { time-$0.start > 1 }
             if wardrobeChanged || !paused || wasCelebrating || celebrationAge != nil || pet.lifting || pet.hover { pet.needsDisplay = true }
         }
     }

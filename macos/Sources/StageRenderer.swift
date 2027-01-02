@@ -63,9 +63,33 @@ extension CGContext {
         clip(using:.evenOdd)
     }
     func paint(_ hex:String) { setFillColor(ink(hex).cgColor) }
+    private func formPerformance(_ id:Int,_ sit:Bool,_ elapsed:CGFloat,_ power:CGFloat) {
+        let beat = elapsed*10 + CGFloat(id)*1.13
+        let tilt:CGFloat, lift:CGFloat
+        switch id {
+        case 1:
+            tilt = 1.8*sin(beat*2)
+            let nod = sin(beat*1.6)
+            lift = -12*nod*nod*nod*nod
+        case 3:
+            tilt = 4*sin(beat*1.5)
+            lift = 25*abs(sin(beat*1.5))
+        case 4:
+            tilt = 6*sin(beat*1.25)
+            lift = 16+12*cos(beat*2.5)
+        case 5:
+            tilt = 2.5*sin(beat*0.68)
+            lift = -14*(1-cos(beat*0.68))
+        default:
+            tilt = 3.6*sin(beat)
+            lift = 17+10*cos(beat*2)
+        }
+        translateBy(x:0,y:-power*lift)
+        turn(power*tilt,sit ? 512 : 627,sit ? 845 : 1080)
+    }
     func renderRoleFrame(_ id:Int, sit:Bool, rect:CGRect, elapsed:CGFloat, angle:CGFloat, blink:CGFloat, direction:CGFloat = 1,
                          useAlt:Bool = false, legSwing:CGFloat = 0, accessory resolved:AccessoryMode = .none, birthdayId:Int = -1,
-                         mood:Emote = .none, weather:WeatherMode = .off, phase:DailyRoutinePhase = .none) {
+                         mood:Emote = .none, weather:WeatherMode = .off, phase:DailyRoutinePhase = .none, form:RoleForm? = nil) {
         saveGState()
         defer { restoreGState() }
         let box = CGRect(x:0,y:0,width:sit ? 1024 : 1254,height:sit ? 1280 : 1254)
@@ -75,14 +99,22 @@ extension CGContext {
         let accessory = effectiveAccessory(for:id,resolved:resolved,birthdayRole:birthdayId)
         let isAnimal = accessory == .animal
         let tallFree = accessory == .xmas || accessory == .party || accessory == .birthdayStar || isAnimal
-        let baked = tallFree || accessory == .cny
+        let custom = !isAnimal && (form ?? defaultMemberForms[id]) != defaultMemberForms[id]
+        let baked = !custom && (tallFree || accessory == .cny)
         let suffix = isAnimal ? "animal" : accessory == .birthdayStar ? "bstar" : accessory == .party ? "party" : accessory == .xmas ? "xmas" : accessory == .cny ? "cny" : ""
         let key = (alt ? "sitbaralt" : sit ? "sitbar" : "pet") + (sit ? suffix : "") + String(id)
         let tallBox = CGRect(x:0,y:-146,width:1254,height:1400)
-        let bodyBox = !sit && tallFree ? tallBox : box
-        let bodyKey = !sit && baked ? "pet"+suffix+String(id) : key
+        let bodyBox = !custom && !sit && tallFree ? tallBox : box
+        let bodyKey:String
+        if custom {
+            bodyKey = (alt ? "sitbaraltform" : sit ? "sitbarform" : "petform") + String(id)
+        } else {
+            bodyKey = !sit && baked ? "pet"+suffix+String(id) : key
+        }
         let move = smooth(elapsed/0.105)*(1-smooth((elapsed-0.23)/0.38))
-        if (alt || isAnimal) && elapsed < 0.85 {
+        if custom {
+            formPerformance(id,sit,elapsed,move)
+        } else if (alt || isAnimal) && elapsed < 0.85 {
             let x: CGFloat = sit ? 512 : 627
             let y: CGFloat = sit ? (id == 2 && !isAnimal ? 650 : 845) : 1080
             if id == 0 {
@@ -106,7 +138,7 @@ extension CGContext {
             restoreGState() // Remove the swinging-leg clip before painting foreground props.
             livingProps(id,sit,alt,false,accessory,weather,phase,front:true)
         }
-        if sit && !isAnimal && abs(legSwing) > 0.004 {
+        if sit && !custom && !isAnimal && abs(legSwing) > 0.004 {
             // Overlap the knee seam. Keep the reverse coat and crossed boots together.
             let splits:[CGFloat] = [512,460,540,574,582,534,512,564,512,450,442,800]
             let split = splits[id+(alt ? 6:0)]
@@ -124,7 +156,7 @@ extension CGContext {
             }
             clip(to:CGRect(x:0,y:-220,width:1024,height:1068))
         }
-        if alt || isAnimal { sprite(bodyKey,bodyBox) }
+        if custom || alt || isAnimal { sprite(bodyKey,bodyBox) }
         else if id == 0 && elapsed < 0.85 {
             sprite(bodyKey,bodyBox)
             layer {
@@ -223,7 +255,7 @@ extension CGContext {
                 mask(cut); sprite(key,box)
             }
         } else { sprite(bodyKey,bodyBox) }
-        if !baked { accessoryArt(id,accessory,sit:sit,alt:alt) }
+        if !baked { accessoryArt(id,accessory,sit:sit,alt:alt,custom:custom) }
         expressionArt(id,mood,sit:sit,alt:alt,isAnimal:isAnimal)
         if !isAnimal && blink > 0 && mood != .happy {
             let eyes = (alt ? sitAltEyeOverlays : sit ? Art.sitEyeOverlays:Art.seatEyeOverlays)[id]
@@ -329,7 +361,7 @@ extension CGContext {
             livingProps(id,true,false,true,accessory,weather,phase,front:true)
         }
     }
-    private func accessoryArt(_ id:Int,_ mode:AccessoryMode,sit:Bool,alt:Bool,asleep:Bool = false) {
+    private func accessoryArt(_ id:Int,_ mode:AccessoryMode,sit:Bool,alt:Bool,asleep:Bool = false,custom:Bool = false) {
         let image:String, table:[Placement]
         switch mode {
         case .xmas:
@@ -339,16 +371,24 @@ extension CGContext {
             image = "acc_cny"
             table = asleep ? scarfSleep : !sit ? scarfFree : alt ? scarfSitAlt : scarfSit
         case .birthdayStar:
-            guard asleep else { return }
+            guard asleep || custom else { return }
             image = "acc_bstar"
-            table = bstarSleep
+            table = asleep ? bstarSleep : !sit ? xmasFree : alt ? xmasSitAlt : xmasSit
         case .party:
-            guard asleep else { return }
+            guard asleep || custom else { return }
             image = "acc_party"
-            table = partySleep
+            table = asleep ? partySleep : !sit ? xmasFree : alt ? xmasSitAlt : xmasSit
         default: return
         }
-        let (x,y,size,angle) = table[id]
+        var (x,y,size,angle) = table[id]
+        if !asleep && (mode == .party || mode == .birthdayStar) {
+            if mode == .party { size *= 0.51 }
+            else {
+                x = sit ? (alt ? 1024-bstarSleep[id].0+corrections[id] : bstarSleep[id].0) : centers[id]
+                angle *= 0.4
+            }
+            y *= 0.74
+        }
         let facesRight = asleep ? sleepFacesRight[id] : !sit ? freeFacesRight[id] : (alt ? !defaultFacesRight[id] : defaultFacesRight[id])
         layer {
             translateBy(x:x,y:y)

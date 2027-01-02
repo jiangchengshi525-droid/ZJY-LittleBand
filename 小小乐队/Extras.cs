@@ -264,7 +264,7 @@ partial class Band {
  // Synthetic plucked string, paired reeds and vowel resonances. No recordings.
  bool sound;
  System.Media.SoundPlayer player = new System.Media.SoundPlayer();
- byte[,][] clips = new byte[9, 5][];
+ byte[,][] clips = new byte[14, 5][];
  int pitch;
  double lastSound = -2;
  readonly object audioLock = new object();
@@ -302,12 +302,26 @@ partial class Band {
   }
  }
  void Play() { PlayRole(id); }
+ static readonly int[] instrumentSlots = {0,9,2,10,11,12};
+ int SoundSlotForRole(int roleId) {
+  if(roleId>=6) return roleId;
+  return memberForm[roleId]==RoleForm.Vocal ? (roleId==5 ? 5 : 1) : instrumentSlots[roleId];
+ }
  void PlayRole(int roleId) {
   double now = clock.Elapsed.TotalSeconds;
   if (roleId < Chime && now - lastSound < 0.115) return;
   lastSound = now;
   int k = roleId >= Chime ? 0 : (pitch++) % 5;
-  int curId = roleId;
+  int curId = SoundSlotForRole(roleId);
+  EnsureClip(curId,k);
+  lock (audioLock) {
+   try {
+    player.Stream = new MemoryStream(clips[curId,k],false);
+    player.Play();
+   } catch { }
+  }
+ }
+ void EnsureClip(int curId,int k) {
   if (clips[curId, k] == null) {
    double hz = new double[] { 261.63, 329.63, 392.0, 440.0, 329.63 }[k] * (curId == 5 ? 0.75 : 1.0);
    using (var m = new MemoryStream()) {
@@ -318,9 +332,23 @@ partial class Band {
      w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(24000); w.Write(48000);
      w.Write((short)2); w.Write((short)16); w.Write(0x61746164); w.Write(n * 2);
      double gain = curId == 0 ? 8200 : curId == 2 ? 6200 : 6400;
+     double previousNoise = 0;
      for (int i = 0; i < n; i++) {
       double t = i / 24000.0, a = 6.283185 * hz * t, v = 0;
-      if (curId==8) {
+      if (curId==9 || curId==10) {
+       double noise=applause.NextDouble()*2-1, hiss=noise-previousNoise;
+       previousNoise=noise;
+       if(curId==9) {
+        double stroke=Math.Pow(Math.Sin(38*t),2)*Math.Exp(-10*t);
+        v=.42*hiss*stroke + .72*Math.Sin(4*a)*Math.Exp(-10*t) + .28*Math.Sin(6*a)*Math.Exp(-15*t);
+       } else if(k%3==0) v=1.8*Math.Sin(345*t+12*(1-Math.Exp(-55*t)))*Math.Exp(-13*t);
+       else if(k%3==1) v=(noise+Math.Sin(1160*t))*Math.Exp(-19*t);
+       else v=hiss*Math.Exp(-37*t);
+      } else if(curId==11) {
+       v=(Math.Sin(a)+.66*Math.Sin(2*a)+.52*Math.Sin(4*a)+.37*Math.Sin(6*a))*Math.Exp(-8*t);
+      } else if(curId==12) {
+       v=(1.35*Math.Sin(.5*a)+.42*Math.Sin(a)+.16*Math.Sin(1.5*a))*Math.Exp(-6*t);
+      } else if (curId==8) {
        double clap = (applause.NextDouble()*2-1)*(.35+.65*Math.Pow(Math.Abs(Math.Sin(31*t)),4));
        v = Math.Exp(-1.9*t)*(Math.Sin(a)+.8*Math.Sin(1.25*a)+.65*Math.Sin(1.5*a)+.4*Math.Sin(3*a))
            + clap*Math.Min(1,t*3)*Math.Exp(-.9*t);
@@ -332,19 +360,12 @@ partial class Band {
        double h = hz * j;
        v += Math.Sin((a + 0.16 * Math.Sin(33 * t)) * j) * (0.48 / j + 0.4 * Math.Exp(-Math.Pow((h - 730) / 175, 2)) + 0.2 * Math.Exp(-Math.Pow((h - 1190) / 190, 2)));
       }
-      double sample = gain * v * Math.Min(1, t * (curId == 0 ? 420 : 35)) * Math.Min(1, (n/24000.0 - t) * 5);
+      double sample = gain * v * Math.Min(1, t * (curId == 0 || curId >= 9 ? 420 : 35)) * Math.Min(1, (n/24000.0 - t) * 5);
       w.Write((short)Math.Max(-32767, Math.Min(32767, sample)));
      }
     }
     clips[curId, k] = m.ToArray();
    }
-  }
-  lock (audioLock) {
-   try {
-    var ms = new MemoryStream(clips[curId, k], false);
-    player.Stream = ms;
-    player.Play();
-   } catch { }
   }
  }
 
@@ -380,11 +401,11 @@ partial class Band {
  }
 
  static Border TrayDivider() {
-  return new Border { Height = 1, Background = Ink("#EFE8F5"), Margin = new Thickness(0,5,0,5) };
+  return new Border { Height = 1, Background = Ink("#EFE8F5"), Margin = new Thickness(0,2,0,2) };
  }
 
  static Border TraySwitch(string text, bool on, Action click) {
-  var row = TrayButton(text, 134, 27, click, "#00FFFFFF", "#44354F", "#F6F0FC");
+  var row = TrayButton(text, 134, 25, click, "#00FFFFFF", "#44354F", "#F6F0FC");
   var label = (TextBlock)row.Child;
   label.HorizontalAlignment = HorizontalAlignment.Left;
   row.Child = null;
@@ -423,7 +444,7 @@ partial class Band {
   stack.Children.Add(header);
 
   var faces = TrayRow(0);
-  faces.Margin = new Thickness(0,10,0,8);
+  faces.Margin = new Thickness(0,6,0,5);
   for (int slot = 0; slot < 6; slot++) {
    int r = order[slot];
    bool active = IsOnStage(r);
@@ -481,6 +502,23 @@ partial class Band {
    members.Children.Add(button);
   }
   stack.Children.Add(members);
+  var forms = TrayRow(2,
+   TrayButton("全员主唱",90,24,() => SetGlobalForm(RoleForm.Vocal)),
+   TrayButton("全员乐器",90,24,() => SetGlobalForm(RoleForm.Instrument)),
+   TrayButton("默认",90,24,ResetDefaultForms));
+  stack.Children.Add(new Border { Child=forms, Background=Ink("#F6F0FC"),
+   CornerRadius=new CornerRadius(10), Margin=new Thickness(0,3,0,0) });
+  var chips = TrayRow(0);
+  for(int i=0;i<6;i++) {
+   int r=order[i];
+   bool custom=IsAltForm(r);
+   string label=names[r]+(memberForm[r]==RoleForm.Vocal ? "麦" : "琴词琴鼓琴贝"[r].ToString());
+   var chip=TrayButton(label,44,24,()=>ToggleMemberForm(r),
+    custom ? "#E4D6FF" : "#00FFFFFF",custom ? "#7644BF" : "#44354F");
+   chip.Margin=new Thickness(i==0 ? 0 : 2,2,0,0);
+   chips.Children.Add(chip);
+  }
+  stack.Children.Add(chips);
   AddCompanionRows(stack);
   AddUtilityRows(stack);
   var size = Label("尺寸 " + side,12,"#655573");
@@ -488,7 +526,7 @@ partial class Band {
   size.TextAlignment = TextAlignment.Center;
   var sizing = TrayRow(6,TrayButton("－",54,26,() => ResizePet(side - 25)),size,
    TrayButton("＋",54,26,() => ResizePet(side + 25)));
-  sizing.Margin = new Thickness(0,5,0,5);
+  sizing.Margin = new Thickness(0,2,0,2);
   stack.Children.Add(sizing);
   StackPanel timer;
   if (pomoState == PomoState.Off) {
